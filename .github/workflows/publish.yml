@@ -1,10 +1,10 @@
 name: publish
 
 # Builds the plugin from source/ and puts it up as latest.zip, the download of the "latest" release, whenever
-# <Version> in source/GrabbySlappy.csproj is higher than the released one. Keeps the listing (repo.json) in step
+# <Version> in source/GrabbySlappyR.csproj is higher than the released one. Keeps the listing (repo.json) in step
 # with what was put up, and refreshes its download count every 6 hours.
 #
-# To release: raise <Version> in source/GrabbySlappy.csproj and push to main.
+# To release: raise <Version> in source/GrabbySlappyR.csproj and push to main.
 # Actions > publish > Run workflow, with "rebuild" ticked, builds and puts up the current version again.
 on:
   push:
@@ -103,9 +103,9 @@ jobs:
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          $out = 'source\bin\Release\GrabbySlappy'
+          $out = 'source\bin\Release\GrabbySlappyR'
           if (-not (Test-Path "$out\latest.zip")) { "::error::the build made no $out\latest.zip"; exit 1 }
-          $manifest = Get-Content "$out\GrabbySlappy.json" -Raw | ConvertFrom-Json
+          $manifest = Get-Content "$out\GrabbySlappyR.json" -Raw | ConvertFrom-Json
           if ($manifest.AssemblyVersion -ne $env:VERSION) {
             "::error::the package says $($manifest.AssemblyVersion), the csproj $env:VERSION"; exit 1
           }
@@ -113,14 +113,14 @@ jobs:
           if ($manifest.DalamudApiLevel -ne $dalamud.Major) {
             "::error::the plugin is for API $($manifest.DalamudApiLevel), players run Dalamud $dalamud (API $($dalamud.Major))"; exit 1
           }
-          "GrabbySlappy $($manifest.AssemblyVersion), API $($manifest.DalamudApiLevel)"
+          "GrabbySlappyR $($manifest.AssemblyVersion), API $($manifest.DalamudApiLevel)"
 
       - uses: actions/upload-artifact@v4
         with:
           name: plugin
           path: |
-            source/bin/Release/GrabbySlappy/latest.zip
-            source/bin/Release/GrabbySlappy/GrabbySlappy.json
+            source/bin/Release/GrabbySlappyR/latest.zip
+            source/bin/Release/GrabbySlappyR/GrabbySlappyR.json
           if-no-files-found: error
           retention-days: 30
 
@@ -157,10 +157,10 @@ jobs:
           }
 
           if [ -f "$built/latest.zip" ]; then
-            manifest="$built/GrabbySlappy.json"
+            manifest="$built/GrabbySlappyR.json"
             version=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8-sig'))['AssemblyVersion'])" "$manifest")
             if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" "$built/latest.zip" --target "$GITHUB_SHA" --title "Slappy & Grabby $version" --notes "$(notes "$version" "$GITHUB_SHA" 0)"
+              gh release create "$tag" "$built/latest.zip" --target "$GITHUB_SHA" --title "Slappy & Grabby R $version" --notes "$(notes "$version" "$GITHUB_SHA" 0)"
             else
               before=$(field before)
               before=${before:-0}
@@ -183,7 +183,7 @@ jobs:
               # the tag marks the commit the download was built from
               git tag -f "$tag" "$GITHUB_SHA"
               git push -f origin "refs/tags/$tag"
-              gh release edit "$tag" --title "Slappy & Grabby $version" --notes "$(notes "$version" "$GITHUB_SHA" "$before")"
+              gh release edit "$tag" --title "Slappy & Grabby R $version" --notes "$(notes "$version" "$GITHUB_SHA" "$before")"
             fi
             echo "released $version"
           fi
@@ -207,7 +207,7 @@ jobs:
           built = json.load(open(manifest, encoding='utf-8-sig')) if manifest else None
           for plugin in listing:
               if built and plugin.get('InternalName') == built['InternalName']:
-                  # (what was just put up: its manifest, so the description, tags and API level follow source/GrabbySlappy.json)
+                  # (what was just put up: its manifest, so the description, tags and API level follow source/GrabbySlappyR.json)
                   plugin.update(built)
                   plugin['TestingAssemblyVersion'] = built['AssemblyVersion']
                   plugin['LastUpdate'] = int(time.time())
