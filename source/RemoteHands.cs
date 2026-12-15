@@ -638,7 +638,6 @@ public sealed partial class Plugin {
                 }
                 nint target = 0;
                 if(w != null) target = w.To == "self" ? remote.Owner : byIdent.TryGetValue(w.To, out var found) ? found : 0;
-                if(target != 0 && w != null) target = 0;
                 // (their Touch tick off: their grabs / slaps don't land on you - hand holding has its own asking)
                 if(target != 0 && target == self && w != null && ZoneDef.All[w.Zone].Kind != ZoneKind.Hand && !PairTouchAllowed(remote.Uid)) target = 0;
                 // (someone else's Touch off for this one: not shown here either)
