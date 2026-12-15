@@ -4,10 +4,19 @@
          VersionComponents reaches the packager: the manifest says 0.1.1273, as repo.json does,
          not 0.1.1273.0. The plugin's metadata comes from GrabbySlappy.json. Release builds also make latest.zip. -->
     <Target Name="PackagePlugin" AfterTargets="Build">
-        <DalamudPackager ProjectDir="$(ProjectDir)"
+        <!-- (the packager only reads <AssemblyName>.json from the folder it's given: GrabbySlappy.json goes to obj
+             under the assembly's name, so the manifest is found whatever the AssemblyName. Built as GrabbySlappyR,
+             the plugin list shows it with an R after its name) -->
+        <PropertyGroup>
+            <PluginManifestDir>$(ProjectDir)$(IntermediateOutputPath)manifest\</PluginManifestDir>
+            <PluginManifest>$([System.IO.File]::ReadAllText('$(ProjectDir)GrabbySlappy.json'))</PluginManifest>
+        </PropertyGroup>
+        <WriteLinesToFile File="$(PluginManifestDir)$(AssemblyName).json" Lines="$([MSBuild]::Escape($(PluginManifest)))" Overwrite="true" WriteOnlyWhenDifferent="true"/>
+        <DalamudPackager ProjectDir="$(PluginManifestDir)"
                          OutputPath="$(OutputPath)"
                          AssemblyName="$(AssemblyName)"
                          VersionComponents="$(VersionComponents)"
+                         ManifestType="json"
                          MakeZip="$([System.String]::Equals('$(Configuration)', 'Release'))"/>
     </Target>
 </Project>

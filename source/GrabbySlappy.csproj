@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <AssemblyName>GrabbySlappy</AssemblyName>
+        <AssemblyName>GrabbySlappyR</AssemblyName>
         <Authors>CandyApple</Authors>
         <Product>Slappy &amp; Grabby</Product>
-        <Title>Slappy &amp; Grabby</Title>
+        <Title>Slappy &amp; Grabby R</Title>
         <Version>0.1.1273</Version>
         <VersionComponents>3</VersionComponents>
 
@@ -28,6 +28,7 @@
         <DalamudLibPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(appdata)\XIVLauncher\addon\Hooks\dev\</DalamudLibPath>
         <DalamudLibPath Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(HOME)/.xlcore/dalamud/Hooks/dev/</DalamudLibPath>
         <DalamudLibPath Condition="$(DALAMUD_HOME) != ''">$(DALAMUD_HOME)/</DalamudLibPath>
+        <RootNamespace>GrabbySlappyR</RootNamespace>
     </PropertyGroup>
 
     <ItemGroup>
