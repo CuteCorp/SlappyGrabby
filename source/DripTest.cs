@@ -84,7 +84,7 @@ public sealed partial class Plugin {
         if(now > dripUntil && !DripTestBusy) return;
         if(!config.Enabled || SelfActor() is not { } self) { DripTestStop(); return; }
         var who = dripActor != 0 ? dripActor : self.Address;
-        if(dripActor != 0 ? !ObjectAlive(who) || DrawnLalafell(who) : SelfLalafell) { DripTestStop(); return; }
+        if(dripActor != 0 && !ObjectAlive(who)) { DripTestStop(); return; }
         WantLeashActor(who, DripSlot, dripActor != 0 ? LookKey(DripType, "silver", CumStyleOf(who).Color) : DripLook);   // (theirs: their colour)
         var actor = LeashActorOf(who, DripSlot);
         if(actor == 0) return;

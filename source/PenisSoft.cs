@@ -199,7 +199,7 @@ public sealed partial class Plugin {
         foreach(var (from, on, _, _) in handStrokesNow) if(from != on) Arouse(from, ArouseGiving);   // (stroking, fingering someone)
         List<nint>? gone = null;
         foreach(var (actor, s) in softStates) {
-            if(!ObjectAlive(actor) || DrawnLalafell(actor)) { (gone ??= new()).Add(actor); continue; }
+            if(!ObjectAlive(actor)) { (gone ??= new()).Add(actor); continue; }
             // (GPose: an actor's only while it has it on - its own, or yours on your own character there)
             if(Client.IsGPosing && actor != me && RemoteFor(actor) == null && !GposePenisOn(actor)) { (gone ??= new()).Add(actor); continue; }
             var (softens, shrinks) = PenisSoftOf(actor);

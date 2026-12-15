@@ -15,7 +15,7 @@ public sealed partial class Plugin {
 
     /// <summary>That actor wears a penis - read off their skin (not read yet: asked for, and not till it is).</summary>
     private bool GposeActorHasPenis(nint actor) {
-        if(actor == 0 || DrawnLalafell(actor)) return false;
+        if(actor == 0) return false;
         if(!skins.TryGetValue(actor, out var cloud) || !cloud.Done) { RequestSkin(actor); return penisModes.TryGetValue(actor, out var was) && was.Mode != PenisNone; }
         return PenisModeOf(actor) != PenisNone;
     }
@@ -59,11 +59,11 @@ public sealed partial class Plugin {
             if(now > until || !config.Enabled || (key.Actor != me && !ObjectAlive(key.Actor))) { fillDrips.TryRemove(key, out _); continue; }
             if(now < next || DripTestBusy || StringDripOn || FloodOn || (key.Actor == me && pullHole == key.Hole)) continue;
             if(key.Actor == me && !Client.IsGPosing) {
-                if(SelfLalafell || MyHole(key.Hole) is not { Set: true }) { fillDrips.TryRemove(key, out _); continue; }
+                if(MyHole(key.Hole) is not { Set: true }) { fillDrips.TryRemove(key, out _); continue; }
                 DripTestStart(key.Hole);
                 HoleDripSent(key.Hole, false);   // (sent: your pairs see yours)
             } else {
-                if(DrawnLalafell(key.Actor) || DpsHoleFor(key.Actor, key.Hole) is not { Set: true }) { fillDrips.TryRemove(key, out _); continue; }
+                if(DpsHoleFor(key.Actor, key.Hole) is not { Set: true }) { fillDrips.TryRemove(key, out _); continue; }
                 DripStartFor(key.Actor, key.Hole);
             }
             fillDrips[key] = (until, now + 4 + fillRandom.NextDouble() * 4);

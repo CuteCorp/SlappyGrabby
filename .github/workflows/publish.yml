@@ -1,26 +1,144 @@
 name: publish
 
-# Puts latest.zip up as the download of the "latest" release (so its downloads are counted), and keeps the
-# listing (repo.json) in step: the version once the download is there, and the download count.
+# Builds the plugin from source/ and puts it up as latest.zip, the download of the "latest" release, whenever
+# <Version> in source/GrabbySlappy.csproj is higher than the released one. Keeps the listing (repo.json) in step
+# with what was put up, and refreshes its download count every 6 hours.
+#
+# To release: raise <Version> in source/GrabbySlappy.csproj and push to main.
+# Actions > publish > Run workflow, with "rebuild" ticked, builds and puts up the current version again.
 on:
   push:
     branches: [main]
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
-
-permissions:
-  contents: write
+    inputs:
+      rebuild:
+        description: Build and put up the current version again, even if it is already released
+        type: boolean
+        default: false
 
 concurrency:
   group: publish
   cancel-in-progress: false
 
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+
+      - name: Version to release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          set -euo pipefail
+          version=$(awk -F'[<>]' '$2 == "Version" { print $3; exit }' source/GrabbySlappy.csproj)
+          if [ -z "$version" ]; then
+            echo "::error::no <Version> in source/GrabbySlappy.csproj"
+            exit 1
+          fi
+
+          if body=$(gh release view latest --json body --jq .body 2>/dev/null); then
+            released=$(printf '%s\n' "$body" | awk '$1 == "version:" && !found { print $2; found = 1 }')
+            # (a release put up before this workflow built them: the listing says which version it is)
+            if [ -z "$released" ]; then
+              released=$(python3 -c "import json; print(json.load(open('repo.json', encoding='utf-8'))[0]['AssemblyVersion'])")
+            fi
+          else
+            released=none
+          fi
+
+          if [ "$released" = none ] || [ "$REBUILD" = true ]; then
+            build=true
+          elif [ "$version" = "$released" ]; then
+            build=false
+          elif [ "$(printf '%s\n%s\n' "$released" "$version" | sort -V | tail -1)" = "$version" ]; then
+            build=true
+          else
+            # (the installer only updates to a higher version: a lower one is never put up)
+            echo "::error::source/GrabbySlappy.csproj says $version, lower than the released $released: nothing is released"
+            build=false
+          fi
+
+          echo "csproj: $version, released: $released, build: $build"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Dalamud
+        shell: pwsh
+        run: |
+          # the release build players run, as XIVLauncher puts it in Hooks\dev
+          $dir = Join-Path $env:RUNNER_TEMP dalamud
+          Invoke-WebRequest https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" $dir -Force
+          "Dalamud $((Get-Item "$dir\Dalamud.dll").VersionInfo.FileVersion)"
+          "DALAMUD_HOME=$dir" >> $env:GITHUB_ENV
+
+      - name: Build
+        run: dotnet build source/GrabbySlappy.csproj -c Release -p:Platform=x64
+
+      - name: Check the package
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          $out = 'source\bin\Release\GrabbySlappy'
+          if (-not (Test-Path "$out\latest.zip")) { "::error::the build made no $out\latest.zip"; exit 1 }
+          $manifest = Get-Content "$out\GrabbySlappy.json" -Raw | ConvertFrom-Json
+          if ($manifest.AssemblyVersion -ne $env:VERSION) {
+            "::error::the package says $($manifest.AssemblyVersion), the csproj $env:VERSION"; exit 1
+          }
+          $dalamud = [Version](Get-Item "$env:DALAMUD_HOME\Dalamud.dll").VersionInfo.FileVersion
+          if ($manifest.DalamudApiLevel -ne $dalamud.Major) {
+            "::error::the plugin is for API $($manifest.DalamudApiLevel), players run Dalamud $dalamud (API $($dalamud.Major))"; exit 1
+          }
+          "GrabbySlappy $($manifest.AssemblyVersion), API $($manifest.DalamudApiLevel)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: |
+            source/bin/Release/GrabbySlappy/latest.zip
+            source/bin/Release/GrabbySlappy/GrabbySlappy.json
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [check, build]
+    # (also when nothing was built: the download count is still refreshed)
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.build.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v4
+        if: needs.build.result == 'success'
+        with:
+          name: plugin
+          path: ${{ runner.temp }}/plugin
 
       - name: Release, count, listing
         env:
@@ -29,50 +147,87 @@ jobs:
         run: |
           set -euo pipefail
           tag=latest
-          want=$(sha256sum latest.zip | cut -d' ' -f1)
-          version=$(tr -d ' \r\n' < version.txt)
-          before=0
+          built="$RUNNER_TEMP/plugin"
+          manifest=
+          notes() {
+            printf 'The current build - installed through the plugin installer.\n\nversion: %s\ncommit: %s\nbefore: %s\n' "$1" "$2" "$3"
+          }
+          field() {
+            gh release view "$tag" --json body --jq .body | awk -v key="$1:" '$1 == key && !found { print $2; found = 1 }'
+          }
 
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" latest.zip --target "$GITHUB_SHA" --title "Slappy & Grabby" \
-              --notes "$(printf 'The current build - installed through the plugin installer.\n\nbefore: 0\nzip: %s' "$want")"
-          else
-            body=$(gh release view "$tag" --json body --jq .body)
-            before=$(printf '%s\n' "$body" | sed -n 's/^before: \([0-9][0-9]*\).*/\1/p' | head -1)
-            before=${before:-0}
-            have=$(printf '%s\n' "$body" | sed -n 's/^zip: \([0-9a-f][0-9a-f]*\).*/\1/p' | head -1)
-            if [ "$have" != "$want" ]; then
-              # a new build: what the old one was downloaded is kept in the notes - a replaced file counts from 0 again
+          if [ -f "$built/latest.zip" ]; then
+            manifest="$built/GrabbySlappy.json"
+            version=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8-sig'))['AssemblyVersion'])" "$manifest")
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$built/latest.zip" --target "$GITHUB_SHA" --title "Slappy & Grabby $version" --notes "$(notes "$version" "$GITHUB_SHA" 0)"
+            else
+              before=$(field before)
+              before=${before:-0}
+              # what the old file was downloaded is kept in the notes - a new file counts from 0 again
               count=$(gh release view "$tag" --json assets --jq '[.assets[].downloadCount] | add // 0')
               before=$((before + count))
+
+              # the new file goes up beside the old one, then takes its name: the download is never missing,
+              # and a failed upload leaves the old one in place
+              mkdir -p "$RUNNER_TEMP/upload"
+              cp "$built/latest.zip" "$RUNNER_TEMP/upload/latest-new.zip"
+              gh release upload "$tag" "$RUNNER_TEMP/upload/latest-new.zip" --clobber
+              assets=$(gh api "repos/$REPO/releases/tags/$tag" --jq '.assets[] | "\(.id) \(.name)"')
+              new=$(printf '%s\n' "$assets" | awk '$2 == "latest-new.zip" { print $1 }')
+              old=$(printf '%s\n' "$assets" | awk '$2 == "latest.zip" { print $1 }')
+              if [ -n "$old" ]; then
+                gh api -X DELETE "repos/$REPO/releases/assets/$old"
+              fi
+              gh api -X PATCH "repos/$REPO/releases/assets/$new" -f name=latest.zip >/dev/null
+              # the tag marks the commit the download was built from
               git tag -f "$tag" "$GITHUB_SHA"
               git push -f origin "refs/tags/$tag"
-              gh release upload "$tag" latest.zip --clobber
-              gh release edit "$tag" \
-                --notes "$(printf 'The current build - installed through the plugin installer.\n\nbefore: %s\nzip: %s' "$before" "$want")"
+              gh release edit "$tag" --title "Slappy & Grabby $version" --notes "$(notes "$version" "$GITHUB_SHA" "$before")"
             fi
+            echo "released $version"
           fi
 
+          before=$(field before)
           count=$(gh release view "$tag" --json assets --jq '[.assets[].downloadCount] | add // 0')
-          total=$((before + count))
-          python3 - "$total" "$version" "https://github.com/$REPO/releases/download/$tag/latest.zip" <<'PY'
+          total=$(( ${before:-0} + count ))
+          echo "downloads: $total"
+
+          # the listing is written on top of main as it is now, so a push made meanwhile is kept
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          pushed=false
+          for attempt in 1 2 3; do
+            git fetch -q origin +refs/heads/main:refs/remotes/origin/main
+            git checkout -q -B main origin/main
+            python3 - "$total" "https://github.com/$REPO/releases/download/$tag/latest.zip" "$manifest" <<'PY'
           import json, sys, time
-          total, version, link = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+          total, link, manifest = int(sys.argv[1]), sys.argv[2], sys.argv[3]
           listing = json.load(open('repo.json', encoding='utf-8'))
+          built = json.load(open(manifest, encoding='utf-8-sig')) if manifest else None
           for plugin in listing:
-              if plugin.get('AssemblyVersion') != version:
-                  plugin['AssemblyVersion'] = version
-                  plugin['TestingAssemblyVersion'] = version
+              if built and plugin.get('InternalName') == built['InternalName']:
+                  # (what was just put up: its manifest, so the description, tags and API level follow source/GrabbySlappy.json)
+                  plugin.update(built)
+                  plugin['TestingAssemblyVersion'] = built['AssemblyVersion']
                   plugin['LastUpdate'] = int(time.time())
               for key in ('DownloadLinkInstall', 'DownloadLinkTesting', 'DownloadLinkUpdate'):
                   plugin[key] = link
               plugin['DownloadCount'] = max(total, int(plugin.get('DownloadCount') or 0))
-          open('repo.json', 'w', encoding='utf-8').write(json.dumps(listing, indent=2, ensure_ascii=False) + '\n')
+          open('repo.json', 'w', encoding='utf-8', newline='\n').write(json.dumps(listing, indent=2, ensure_ascii=False) + '\n')
           PY
-
-          if ! git diff --quiet repo.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if git diff --quiet repo.json; then
+              pushed=true
+              break
+            fi
             git commit -q -m "Listing" repo.json
-            git push origin HEAD:main
+            if git push -q origin HEAD:main; then
+              pushed=true
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          if [ "$pushed" != true ]; then
+            echo "::error::could not push repo.json"
+            exit 1
           fi

@@ -71,7 +71,7 @@ public sealed partial class Plugin {
                     // (GPose: whose spots - yours or an actor's own, GPose only; presets of them loaded and saved either way)
                     plugin.FollowGposeTarget();
                     plugin.DrawGposeProfilePicker(global);
-                    if(!SelfLalafell || Client.IsGPosing) { plugin.HolePresetsBar(global); ImGui.Spacing(); }
+                    if(Client.IsGPosing) { plugin.HolePresetsBar(global); ImGui.Spacing(); }
                     if(plugin.DrawDpsSettingsFor(c => plugin.optionsWindow.DpsConfig(c))) plugin.Save();
                     want = ImGui.GetCursorPosY();
                 }

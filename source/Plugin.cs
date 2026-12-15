@@ -888,12 +888,10 @@ public sealed partial class Plugin : IDalamudPlugin {
                 else if(arg.Equals("test gpose", StringComparison.OrdinalIgnoreCase)) GposeSettingsDebug();
                 else if(arg.StartsWith("test gape", StringComparison.OrdinalIgnoreCase)) {
                     var hole = arg.Contains("anus", StringComparison.OrdinalIgnoreCase) || arg.Contains("ass", StringComparison.OrdinalIgnoreCase) || arg.Contains("butt", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-                    if(SelfLalafell) Chat.Print("[Slappy & Grabby] can't now");
-                    else { HoleGapeTest(hole); Chat.Print($"[Slappy & Grabby] your {(hole == 0 ? "pussy" : "anus")} is left open as if just used - it closes over about a minute"); }
+                     HoleGapeTest(hole); Chat.Print($"[Slappy & Grabby] your {(hole == 0 ? "pussy" : "anus")} is left open as if just used - it closes over about a minute"); 
                 }
                 else if(arg.Equals("test belly", StringComparison.OrdinalIgnoreCase) || arg.Equals("test fill", StringComparison.OrdinalIgnoreCase)) {
-                    if(SelfLalafell) Chat.Print("[Slappy & Grabby] can't now");
-                    else if(!config.BellyFills) Chat.Print("[Slappy & Grabby] \"Belly fills up\" is off (DPS window, Anus)");
+                    if(!config.BellyFills) Chat.Print("[Slappy & Grabby] \"Belly fills up\" is off (DPS window, Anus)");
                     else {
                         BellyFillAdd(); BellyFillAdd(); BellyFillAdd();   // (full)
                         holeFilled[1] = true;   // (the heart's Push out)

@@ -384,7 +384,7 @@ public sealed partial class Plugin {
             w.GripFrom = from is 1f or 2f ? (int)from : 0;
             w.ThumbToBase = Num(h, "gb", 0f) == 1f;
             w.Stroking = Num(h, "st", 0f) == 1f;
-            w.Finger = w.Stroking && zone == PenisZone && Num(h, "fg", 0f) == 1f;   // (only ever a hand DPS's: the penis's zone, its Lalafell and Touch checks)
+            w.Finger = w.Stroking && zone == PenisZone;   // (only ever a hand DPS's: the penis's zone)
             var strokeSpeed = Num(h, "sp", float.NaN);
             var strokePhase = Num(h, "ph", float.NaN);
             if(w.Stroking && float.IsFinite(strokeSpeed) && float.IsFinite(strokePhase)) {
@@ -623,7 +623,7 @@ public sealed partial class Plugin {
                     else if(w.To == "self") on = remote.Owner;
                     else on = byIdent.TryGetValue(w.To, out var found) ? found : 0;
                     if(on == 0 || on == remote.Owner) continue;
-                    if(w.To != "mself" && !w.Balloon && (DrawnLalafell(on) || (owner != 0 && DrawnLalafell(owner)))) continue;   // (left out - whatever their side sends; a balloon: Lalafell too)
+                    if(w.To != "mself" && !w.Balloon) continue;   // (left out - whatever their side sends; a balloon;)
                     if(w.To != "mself" && (on == self ? !IAcceptLeash(remote.Uid) : !w.Ok)) continue;
                     lines.Add(new LeashLine { Actor = on, Side = w.Side, Slot = w.Slot, Skin = w.Skin, CuffFront = w.CuffFront, Balloon = w.Balloon, NippleRest = w.Nipple, NippleOut = w.NippleOut, Length = w.Length, SpotRest = w.To == "mself" ? null : w.Spot, SpotOut = w.SpotOut,
                         Crotch = w.Crotch, MinionRest = w.To == "mself" ? w.Minion : null });
@@ -640,8 +640,7 @@ public sealed partial class Plugin {
                 }
                 nint target = 0;
                 if(w != null) target = w.To == "self" ? remote.Owner : byIdent.TryGetValue(w.To, out var found) ? found : 0;
-                // (a Lalafell - holding or held: not the breasts, butt, thighs, penis or balls - whatever their side sends)
-                if(target != 0 && w != null && LalaOff(ZoneDef.All[w.Zone].Kind) && (DrawnLalafell(target) || (owner != 0 && DrawnLalafell(owner)))) target = 0;
+                if(target != 0 && w != null) target = 0;
                 // (their Touch tick off: their grabs / slaps don't land on you - hand holding has its own asking)
                 if(target != 0 && target == self && w != null && ZoneDef.All[w.Zone].Kind != ZoneKind.Hand && !PairTouchAllowed(remote.Uid)) target = 0;
                 // (someone else's Touch off for this one: not shown here either)
@@ -724,10 +723,8 @@ public sealed partial class Plugin {
                     var sideOfPart = SideOf(hold.Zone);
                     var best = -1;
                     var bestDistance = float.MaxValue;
-                    var lalaSkin = DrawnLalafell(target) || (owner != 0 && DrawnLalafell(owner));
                     foreach(var v in cloud.Vertices) {
                         if(kind == ZoneKind.Skin ? !ZoneDef.Touchable(v.Kind) : v.Kind != kind) continue;
-                        if(lalaSkin && (LalaOff(v.Kind) || v.Area == TouchArea.Hips)) continue;
                         if(sideOfPart >= 0 && !v.PartBone.EndsWith(sideOfPart == 0 ? "_l" : "_r", StringComparison.Ordinal)) continue;
                         var dist = Vector3.DistanceSquared(v.Rest, rest);
                         if(dist < bestDistance) { bestDistance = dist; best = v.Index; }

@@ -299,7 +299,7 @@ public sealed partial class Plugin {
     private readonly System.Collections.Concurrent.ConcurrentQueue<(RemotePlayer Remote, bool Inside)> remoteClimaxes = new();
 
     private string ClimaxSyncState() => FloodSyncState() + HoleDripState() + (climaxSyncCount == 0 ? string.Empty : $",\"cx\":{climaxSyncCount}") +
-        (climaxStartCount == 0 || SelfLalafell ? string.Empty : $",\"cl\":[{climaxStartCount},{(climaxStartInside ? 1 : 0)}]");
+        (climaxStartCount == 0 ? string.Empty : $",\"cl\":[{climaxStartCount},{(climaxStartInside ? 1 : 0)}]");
 
     private void ReceiveClimaxSync(RemotePlayer remote, System.Text.Json.JsonElement d) {
         ReceiveFloodSync(remote, d);
@@ -328,7 +328,7 @@ public sealed partial class Plugin {
         SoftNearbyUpdate();
         UpdateTipFixes();
         DrawFloorDebug();
-        if(!config.Enabled || SelfLalafell || SelfActor() is not { } self) return;
+        if(!config.Enabled || SelfActor() is not { } self) return;
         // (the marker: only while the DPS window's open on the Penis dropdown)
         if(penisSettingsSeen) DrawClickedTip();
         if(config.CumShowTip && penisSettingsSeen && PenisTipWorld(self.Address, false, out var tip, out var tipDir)) {
@@ -377,7 +377,7 @@ public sealed partial class Plugin {
 
     /// <summary><paramref name="inside"/>: it's in a hole - it throbs, and what comes out stays in there (nothing shot).</summary>
     internal void ClimaxStart(bool inside = false) {
-        if(ClimaxOn || SelfLalafell || !MeHasPenis) return;   // (no penis on: nothing to shoot)
+        if(ClimaxOn || !MeHasPenis) return;   // (no penis on: nothing to shoot)
         Count(ref config.StatCame);
         cumSource = 0;
         climaxInside = inside;
@@ -405,7 +405,7 @@ public sealed partial class Plugin {
 
     /// <summary>Someone else coming: their throbs and shots shown here, out of their own tip (in a hole: throbs only).</summary>
     internal void OtherClimaxStart(nint actor, bool inside) {
-        if(actor == 0 || SelfActor()?.Address == actor || DrawnLalafell(actor)) return;
+        if(actor == 0 || SelfActor()?.Address == actor) return;
         // (coming inside your pussy or anus: it's full - push out)
         if(inside && !Client.IsGPosing && SelfActor() is { } me) {   // (GPose: kept by actor - GposeHeart.cs)
             var filledMe = false;
@@ -477,7 +477,7 @@ public sealed partial class Plugin {
             cumShotUntil = Math.Max(cumShotUntil, now + ClimaxLength + 12);
         }
         if(now > cumShotUntil) return;
-        if(!config.Enabled || SelfLalafell || SelfActor() is not { } self) return;
+        if(!config.Enabled || SelfActor() is not { } self) return;
         var me = self.Address;
         var t = now - climaxAt;
         var shotTargets = ShotTargets();   // (this frame's - worked out once)

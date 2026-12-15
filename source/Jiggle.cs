@@ -106,7 +106,7 @@ public sealed partial class Plugin {
     private readonly Dictionary<(nint Pose, int Index), Written> jiggleWritten = new();
 
     private string JiggleState() {
-        if(!config.DpsOn || SelfLalafell) return string.Empty;
+        if(!config.DpsOn) return string.Empty;
         var s = JiggleSettings(config);
         var (from, to) = BellyDepths(config);
         var o = OralSettingsOf(config);

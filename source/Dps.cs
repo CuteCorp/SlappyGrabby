@@ -34,7 +34,7 @@ public sealed class DpsHole {
 //   - /slappy pussy | butthole (ass) | mouth, a pair targeted: it starts (they're asked first, unless they ticked DPS
 //     for you); the same again, or walking away, stops it.
 //   - Each game works the bend out itself from what it sees; only the spots and who's with whom are sent.
-// Never with a Lalafell on either side; never NPCs or players who aren't pairs (your own test copy: yes).
+// Never with NPCs or players who aren't pairs (your own test copy: yes).
 public sealed partial class Plugin {
     internal static readonly string[] DpsNames = { "pussy", "butthole", "mouth", "left hand", "right hand" };
     internal const int DpsLeftHand = 3, DpsRightHand = 4;
@@ -99,14 +99,14 @@ public sealed partial class Plugin {
     internal readonly List<(nint Giver, nint Receiver, int Hole)> dpsPose = new();
     private readonly DpsHole[] dpsDefaults = { DpsDefault(0), DpsDefault(1), DpsDefault(2) };
 
-    /// <summary>The characters standing in GPose (not Lalafell), with their names - a number added where two share one.</summary>
+    /// <summary>The characters standing in GPose, with their names - a number added where two share one.</summary>
     internal unsafe List<(nint Address, string Name)> DpsPoseActors() {
         var list = new List<(nint, string)>();
         if(!Client.IsGPosing) return list;
         var seen = new Dictionary<string, int>();
         foreach(var obj in Objects) {
             if(obj.ObjectIndex < 200 || obj is not Dalamud.Game.ClientState.Objects.Types.ICharacter) continue;
-            if(Pose(obj.Address, out _) == null || DrawnLalafell(obj.Address) || IsStandIn(obj.Address)) continue;   // (people only - not our own stand-ins (fluid, leashes...), minions, props)
+            if(Pose(obj.Address, out _) == null || IsStandIn(obj.Address)) continue;   // (people only - not our own stand-ins (fluid, leashes...), minions, props)
             var name = obj.Name.TextValue;
             if(name.Length == 0) name = $"Actor {obj.ObjectIndex}";
             seen[name] = seen.TryGetValue(name, out var n) ? n + 1 : 1;
@@ -242,7 +242,6 @@ public sealed partial class Plugin {
         if(lineUp != null) { CancelLineUp(); return; }
         if(!config.DpsOn) { config.DpsOn = true; Save(); }   // (used: on)
         if(NoFollowHere || Client.IsGPosing) { Say("[Slappy & Grabby] not in a duty, PvP or GPose."); return; }
-        if(SelfLalafell) return;
         // (a hand: on yourself too - nobody targeted, or yourself)
         if(DpsHand(which) && (Targets.Target == null || Targets.Target.Address == self.Address)) {
             if(myDps.FirstOrDefault(m => m.Target == self.Address && m.Hole == which) is { } own) { DpsStop(own, "stopped."); return; }
@@ -255,7 +254,6 @@ public sealed partial class Plugin {
         var who = PairOfCopy(target.Address) is var real and not 0 ? real : target.Address;
         // (the same again with them: that one stops - the rest go on)
         if(myDps.FirstOrDefault(m => m.Target == who && m.Hole == which && m.Bottom == bottom) is { } again) { DpsStop(again, "stopped."); return; }
-        if(DrawnLalafell(who)) return;
         // (a hand on a woman with no shaft: fingering her - HandDps.cs; the mouth: no shaft there is a pussy to lick - Oral.cs)
         if(which != 2 && !bottom && !DpsChain(self.Address, out _) && !(DpsHand(which) && Fingered(self.Address) == true)) { Say("[Slappy & Grabby] your body has no shaft bones to bend (it needs a body mod with them) - /slappy bot is theirs into yours."); return; }
         if(which != 2 && bottom && !DpsChain(who, out _) && !(DpsHand(which) && Fingered(who) == true)) { Say($"[Slappy & Grabby] {NameOf(who)}'s body has no shaft bones to bend - /slappy top is yours into theirs."); return; }
@@ -390,11 +388,8 @@ public sealed partial class Plugin {
         if(Objects.LocalPlayer is not { } self) { dpsNow = Array.Empty<(nint, nint, int, DpsHole)>(); dpsAsking = string.Empty; return; }
         var mine = MyIdent();
         var active = new List<(nint, nint, int, DpsHole)>();
-        // (a Lalafell: none of it at all - no spots, no markers, nobody's into theirs or theirs into anybody's)
-        var small = SelfLalafell;
-        if(small) dpsPicking = -1;
         var off = !config.DpsOn || NoFollowHere || Client.IsGPosing;
-        if((off || small) && myDps.Count > 0) DpsStop("stopped.");
+        if((off) && myDps.Count > 0) DpsStop("stopped.");
 
         // yours: gone, too far for a moment, or ended by them - over
         foreach(var m in myDps.ToArray()) {
@@ -447,11 +442,10 @@ public sealed partial class Plugin {
         if(!off)
             foreach(var remote in remotes.Values) {
                 var d = remote.Dps;
-                if(remote.Owner == 0 || d.Links.Count == 0 || DrawnLalafell(remote.Owner)) continue;
+                if(remote.Owner == 0 || d.Links.Count == 0) continue;
                 foreach(var (to, hole, bottom) in d.Links) {
                     if(hole is < 0 or > 4) continue;
                     if(to == mine) {
-                        if(small) continue;
                         if(!DpsAccepted(remote.Uid)) {
                             if(!(dpsDenied.TryGetValue(remote.Uid, out var until) && until > DateTime.UtcNow) && asking.Length == 0) { asking = remote.Uid; askingHole = hole; askingBottom = bottom; }
                             continue;
@@ -474,7 +468,7 @@ public sealed partial class Plugin {
                         }
                         continue;
                     }
-                    if(!byIdent.TryGetValue(to, out var onWhom) || onWhom == 0 || DrawnLalafell(onWhom)) continue;
+                    if(!byIdent.TryGetValue(to, out var onWhom) || onWhom == 0) continue;
                     if(RemoteFor(onWhom) is not { } other || other == remote || IdentOf(remote.Owner) is not { Length: > 0 } fromIdent || !other.Dps.Accepts.Contains(fromIdent)) continue;
                     if(!bottom) { if(TheirHole(other, hole) is { Set: true } theirHole) active.Add((remote.Owner, other.Owner, hole, theirHole)); }
                     else if(TheirHole(remote, hole) is { Set: true } ownHole) active.Add((other.Owner, remote.Owner, hole, ownHole));
@@ -488,7 +482,6 @@ public sealed partial class Plugin {
             for(var i = dpsPose.Count - 1; i >= 0; i--) {
                 var (giver, receiver, spot) = dpsPose[i];
                 if(!ObjectAlive(giver) || !ObjectAlive(receiver)) { dpsPose.RemoveAt(i); continue; }
-                if(DrawnLalafell(giver) || DrawnLalafell(receiver)) continue;
                 active.Add((giver, receiver, spot, DpsHoleFor(receiver, spot)));
             }
         DpsPoseByIpcPrune();   // (whatever's left GPose's list - gone, taken off, cleared: no longer the other plugin's)
@@ -508,7 +501,7 @@ public sealed partial class Plugin {
         // (one question at a time: hands, the leash, undressing, a fight - then this)
         if(dpsAsking.Length > 0 && handsAsking.Length == 0 && leashAsking.Length == 0 && undressAsking == null && fightAsking.Length == 0) DrawDpsPrompt();
         // (your spots' markers: only while their settings are open in the DPS tab - or one's being clicked)
-        var show = small ? 0 : dpsShowMask | (dpsPicking is >= 0 and <= 2 ? 1 << dpsPicking : 0);
+        var show = dpsPicking is >= 0 and <= 2 ? 1 << dpsPicking : 0;
         dpsShowMask = 0;
         if(show != 0) DrawDpsMarkers(Client.IsGPosing ? HoleActor : self.Address, show, Client.IsGPosing ? EditingSettings : config);
     }
@@ -561,7 +554,7 @@ public sealed partial class Plugin {
 
     private string DpsState() {
         var text = new StringBuilder();
-        if(config.DpsOn && !SelfLalafell && config.DpsHoles is { Length: 3 } holes && holes.Any(h => h is { Set: true })) {
+        if(config.DpsOn && config.DpsHoles is { Length: 3 } holes && holes.Any(h => h is { Set: true })) {
             text.Append(",\"dph\":[");
             for(var i = 0; i < 3; i++) {
                 if(i > 0) text.Append(',');
@@ -576,7 +569,7 @@ public sealed partial class Plugin {
             text.Append(']');
         }
         // (each spot's start nudged - on its own, so a pair on an older version still takes the rest)
-        if(config.DpsOn && !SelfLalafell && config.DpsHoles is { Length: 3 } nudged && nudged.Any(h => h is { Set: true } && h.StartBy != Vector3.Zero)) {
+        if(config.DpsOn && config.DpsHoles is { Length: 3 } nudged && nudged.Any(h => h is { Set: true } && h.StartBy != Vector3.Zero)) {
             text.Append(",\"dps2\":[");
             for(var i = 0; i < 3; i++) {
                 var by = nudged[i] is { Set: true } h ? h.StartBy : Vector3.Zero;
@@ -1207,14 +1200,14 @@ public sealed partial class Plugin {
     /// <summary>Setting one of your spots up: the dot under the mouse on your own body, a click keeps it. True: the
     /// mouse is this's (no grab starts under it).</summary>
     private unsafe bool UpdateDpsPick() {
-        if(dpsPicking is < 0 or > 2 || (SelfLalafell && !Client.IsGPosing)) { dpsPicking = -1; dpsMouseWas = true; return false; }
+        if(dpsPicking is < 0 or > 2 || (!Client.IsGPosing)) { dpsPicking = -1; dpsMouseWas = true; return false; }
         var down = (GetAsyncKeyState(0x01) & 0x8000) != 0;
         var pressed = down && !dpsMouseWas;
         dpsMouseWas = down;
         // (whose: yours - in GPose, the actor picked when it was asked for, into its own settings there)
         var gpose = Client.IsGPosing;
         var whoAt = gpose ? dpsPickActor : Objects.LocalPlayer?.Address ?? 0;
-        if(whoAt == 0 || !ObjectAlive(whoAt) || (gpose && (dpsPickSettings == null || DrawnLalafell(whoAt))) || KeyDown(VirtualKey.ESCAPE)) { dpsPicking = -1; return false; }
+        if(whoAt == 0 || !ObjectAlive(whoAt) || (gpose && (dpsPickSettings == null)) || KeyDown(VirtualKey.ESCAPE)) { dpsPicking = -1; return false; }
         var spots = gpose ? dpsPickSettings! : config;
         var which = dpsPicking;
         var io = ImGui.GetIO();

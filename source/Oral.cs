@@ -164,8 +164,8 @@ public sealed partial class Plugin {
             var (from, on) = key;
             var going = run.Frame == renderFrame;
             if(!ObjectAlive(from) || !ObjectAlive(on)) { oralRuns.Remove(key); continue; }
-            // (kissing: the kiss has the head; a Lalafell: none of it; one mouth, one at a time - the first)
-            if(kissWeight.ContainsKey(on) || DrawnLalafell(on) || DrawnLalafell(from) || oralPosedOn.Contains(on)) {
+            // (kissing: the kiss has the head; none of it; one mouth, one at a time - the first)
+            if(kissWeight.ContainsKey(on) || oralPosedOn.Contains(on)) {
                 // (let go meanwhile: eased back in after, not snapped back at full - a lick from nothing again, its lean's
                 // reach for her and all: it isn't posed meanwhile anyway)
                 run.Weight = run.Lick ? 0f : MathF.Max(0f, run.Weight - dt / (run.Kneel ? OralLickEase : OralEase));

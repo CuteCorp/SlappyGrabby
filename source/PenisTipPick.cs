@@ -41,7 +41,7 @@ public sealed partial class Plugin {
         var down = (GetAsyncKeyState(0x01) & 0x8000) != 0;
         var pressed = down && !penisTipMouseWas;
         penisTipMouseWas = down;
-        if(SelfActor() is not { } self || KeyDown(VirtualKey.ESCAPE) || Client.IsGPosing || SelfLalafell) { penisTipPicking = false; return false; }
+        if(SelfActor() is not { } self || KeyDown(VirtualKey.ESCAPE) || Client.IsGPosing) { penisTipPicking = false; return false; }
         var me = self.Address;
         var draw = ImGui.GetForegroundDrawList();
         var mouse = ImGui.GetMousePos();

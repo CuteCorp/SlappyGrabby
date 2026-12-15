@@ -59,7 +59,7 @@ public sealed partial class Plugin {
         return (config.FacesOn, config.FaceStrength);
     }
 
-    private string FaceMoodState() => !config.DpsOn || SelfLalafell ? string.Empty :
+    private string FaceMoodState() => !config.DpsOn ? string.Empty :
         FormattableString.Invariant($",\"fm\":[{(config.FacesOn ? 1 : 0)},{Math.Clamp(config.FaceStrength, 0f, 1.5f):0.##}]");
 
     private static void ReceiveFaceMood(RemotePlayer remote, JsonElement d) {
@@ -120,7 +120,7 @@ public sealed partial class Plugin {
         }
         List<nint>? gone = null;
         foreach(var (actor, m) in faceMoods) {
-            if(!ObjectAlive(actor) || DrawnLalafell(actor)) { (gone ??= new()).Add(actor); continue; }
+            if(!ObjectAlive(actor)) { (gone ??= new()).Add(actor); continue; }
             var (enabled, strength) = FaceSettingsOf(actor);
             m.Strength = enabled ? Math.Clamp(strength, 0f, 1.5f) : 0f;
             m.ArousalShown += (m.Arousal - m.ArousalShown) * (1f - MathF.Exp(-dt / 0.7f));

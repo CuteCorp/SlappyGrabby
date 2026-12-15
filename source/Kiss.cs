@@ -13,7 +13,6 @@ namespace GrabbySlappy;
 // left mouse button down on someone's skin puts your lips there - the back, the neck and the head lean in till the
 // mouth's on the spot, the head turned to face the skin; held: it stays, the mouse moved: it follows; let go: back up.
 //   - Only someone right by you (the body leans - it doesn't step).
-//   - Not Lalafell, either side.
 //   - Pairs see it (which spot: sent along - "ks"); on you, only from pairs whose touch you take.
 public sealed partial class Plugin {
     internal bool kissMode;
@@ -98,7 +97,6 @@ public sealed partial class Plugin {
         if(kissTimedOn != 0) { kissTimedOn = 0; return; }
         if(Objects.LocalPlayer is not { } self) return;
         if(!config.Enabled) { Say("[Slappy & Grabby] the plugin's turned off."); return; }
-        if(SelfLalafell) { Say("[Slappy & Grabby] kissing isn't available for Lalafell."); return; }
         if(Targets.Target is not { } target) { Say("[Slappy & Grabby] target someone right by you to kiss them."); return; }
         if(!KissAllowed(target, self)) {
             Say(Vector3.Distance(self.Position, target.Position) > KissWithin
@@ -129,11 +127,11 @@ public sealed partial class Plugin {
         return true;
     }
 
-    /// <summary>Someone you may kiss: right by you, not a Lalafell; a player only if they're your pair.</summary>
+    /// <summary>Someone you may kiss: right by you; a player only if they're your pair.</summary>
     private bool KissAllowed(Dalamud.Game.ClientState.Objects.Types.IGameObject obj, Dalamud.Game.ClientState.Objects.Types.IGameObject self) {
         if(obj.Address == self.Address || HiddenForClone(obj.Address)) return false;
         if(IsMinion(obj.Address)) return Vector3.Distance(self.Position, obj.Position) <= KissWithin;   // (a minion: its head kissed - Pet.cs)
-        if(!Allowed(obj) || DrawnLalafell(obj.Address)) return false;
+        if(!Allowed(obj)) return false;
         // (said no to your kiss: nothing of theirs to kiss at all, for a while)
         if(RemoteFor(obj.Address) is { } said && kissNoFrom.TryGetValue(said.Uid, out var noTill) && noTill > DateTime.UtcNow) return false;
         if(obj is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter && !IsPair(obj.Address) && !StrangersTest && obj.Address != testClone) return false;
@@ -142,7 +140,7 @@ public sealed partial class Plugin {
 
     /// <summary>The window's button, held: your target's lips (nobody targeted: whoever's nearest) - let go: over.</summary>
     private void KissButton(bool held) {
-        if(!held || Objects.LocalPlayer is not { } self || SelfLalafell) {
+        if(!held || Objects.LocalPlayer is not { } self) {
             if(kissByButton) { kissByButton = false; kissMine = null; kissTilt = default; }
             lipKissOn = false;
             return;
@@ -293,7 +291,7 @@ public sealed partial class Plugin {
         var asking = string.Empty;
         var now = DateTime.UtcNow;
         var kisser = SelfActor()?.Address ?? self.Address;   // (GPose: your GPose copy - or your GPose target: GPose.cs)
-        if(kissMine is { } mineNow && !SelfLalafell) {
+        if(kissMine is { } mineNow) {
             // (a pair: only once they've said yes - asked on their side as your lips go for them; said no: off, and not
             // tried again for a while. An NPC, your test copy: nobody to ask)
             if(RemoteFor(mineNow.Actor) is not { } theirs) (all ??= new()).Add((kisser, mineNow.Actor, mineNow.Vertex, kissTilt, KissHow));
@@ -304,10 +302,10 @@ public sealed partial class Plugin {
             } else if(theirs.KissAccepts.Contains(mine)) (all ??= new()).Add((kisser, mineNow.Actor, mineNow.Vertex, kissTilt, KissHow));
         }
         foreach(var remote in remotes.Values) {
-            if(remote.Owner == 0 || remote.KissTo.Length == 0 || (remote.KissVertex < 0 && remote.KissVertex != KissLipsVertex) || DrawnLalafell(remote.Owner)) continue;
+            if(remote.Owner == 0 || remote.KissTo.Length == 0 || (remote.KissVertex < 0 && remote.KissVertex != KissLipsVertex)) continue;
             nint whom;
             if(remote.KissTo == mine) {
-                if(SelfLalafell || !PairTouchAllowed(remote.Uid)) continue;
+                if(!PairTouchAllowed(remote.Uid)) continue;
                 // (asked first - unless they're one you always allow, or you said yes a little while ago)
                 if(!KissAccepted(remote.Uid)) {
                     if(!(kissDenied.TryGetValue(remote.Uid, out var until) && until > now) && asking.Length == 0) asking = remote.Uid;
@@ -316,7 +314,7 @@ public sealed partial class Plugin {
                 if(kissOnce.ContainsKey(remote.Uid)) kissOnce[remote.Uid] = now.AddMinutes(10);   // (a "once": good for as long as the kisses keep coming)
                 whom = self.Address;
             } else {
-                if(!byIdent.TryGetValue(remote.KissTo, out whom) || whom == 0 || whom == remote.Owner || DrawnLalafell(whom)) continue;
+                if(!byIdent.TryGetValue(remote.KissTo, out whom) || whom == 0 || whom == remote.Owner) continue;
                 // (someone else kissed: only if that one's said yes - a pair of yours; anyone else: not known, not shown)
                 if(RemoteFor(whom) is not { } other || IdentOf(remote.Owner) is not { Length: > 0 } from || !other.KissAccepts.Contains(from)) continue;
             }
@@ -383,7 +381,7 @@ public sealed partial class Plugin {
         List<string>? yes = null, no = null;
         foreach(var remote in remotes.Values) {
             if(remote.Owner == 0 || remote.KissTo != mine || mine.Length == 0 || IdentOf(remote.Owner) is not { Length: > 0 } ident) continue;
-            if(KissAccepted(remote.Uid) && PairTouchAllowed(remote.Uid) && !SelfLalafell) (yes ??= new()).Add(ident);
+            if(KissAccepted(remote.Uid) && PairTouchAllowed(remote.Uid)) (yes ??= new()).Add(ident);
             else if(kissDenied.TryGetValue(remote.Uid, out var until) && until > now) (no ??= new()).Add(ident);
         }
         var text = string.Empty;

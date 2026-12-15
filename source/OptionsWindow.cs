@@ -229,13 +229,6 @@ public sealed partial class Plugin {
         internal bool Dps(Settings config) {
             var changed = false;
             ImGui.Spacing();
-            if(SelfLalafell) {
-                // (none of it for a Lalafell: nothing to set up, nothing shown)
-                plugin.dpsPicking = -1;
-                plugin.dpsPropOn = false;
-                ImGui.TextDisabled("The dynamic penetration system isn't available to Lalafell.");
-                return false;
-            }
             // (top left: lining up on Give / Receive; top right: the configurations - your spots, the test prop)
             changed |= ImGui.Checkbox("Auto align", ref config.AutoAlign);
             ImGui.SameLine();
@@ -709,13 +702,6 @@ public sealed partial class Plugin {
         internal bool DpsConfig(Settings config) {
             var changed = false;
             ImGui.Spacing();
-            if(SelfLalafell) {
-                // (none of it for a Lalafell: nothing to set up, nothing shown)
-                plugin.dpsPicking = -1;
-                plugin.dpsPropOn = false;
-                ImGui.TextDisabled("The dynamic penetration system isn't available to Lalafell.");
-                return false;
-            }
             // (DPS itself: on or off in Settings, General - your spots shown on you whenever one's open here)
             ImGui.Spacing();
             var width = 160 * Scale;

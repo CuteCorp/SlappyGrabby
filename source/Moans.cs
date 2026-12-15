@@ -55,7 +55,7 @@ public sealed partial class Plugin {
         return StyleFor(actor)?.Moan ?? (false, 0, 1f, 0.5f);
     }
 
-    private string MoanState() => !config.DpsOn || SelfLalafell || !config.MoanOn ? string.Empty :
+    private string MoanState() => !config.DpsOn || !config.MoanOn ? string.Empty :
         FormattableString.Invariant($",\"mn\":[{MyMoanVoice()},{Math.Clamp(config.MoanVolume, 0f, 2f):0.##},{Math.Clamp(config.MoanRate, 0.1f, 2f):0.##}]");
 
     private static void ReceiveMoan(RemotePlayer remote, JsonElement d) {
@@ -116,7 +116,7 @@ public sealed partial class Plugin {
         foreach(var actor in inIt) {
             var (enabled, voice, volume, often) = MoanSettingsOf(actor);
             often = Math.Clamp(often, 0.1f, 2f) * 2f * (moanPaced.Contains(actor) ? moanPace : 1f);
-            if(!enabled || volume <= 0.001f || DrawnLalafell(actor)) { moanVoices.Remove(actor); continue; }
+            if(!enabled || volume <= 0.001f) { moanVoices.Remove(actor); continue; }
             if(!moanVoices.TryGetValue(actor, out var v)) {
                 if(moanVoices.Count > 32) moanVoices.Clear();
                 moanVoices[actor] = v = new MoanVoice { NextIdle = now + 1.0 + random.NextDouble() * 2.0 };

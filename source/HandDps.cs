@@ -35,11 +35,10 @@ public sealed partial class Plugin {
     private HashSet<nint> fingersInNow = new();
 
     /// <summary>Whether a hand DPS on this one fingers them: no penis on them (read off their skin - PenisMode.cs: no
-    /// penis is a pussy), not a Lalafell, not the test toy. Null: not known yet (their skin's being read still).</summary>
+    /// penis is a pussy), not the test toy. Null: not known yet (their skin's being read still).</summary>
     private unsafe bool? Fingered(nint actor) {
         if(actor == 0 || PropShaftOf(actor) != null) return false;
         if(Pose(actor, out _) == null) return null;
-        if(DrawnLalafell(actor)) return false;
         // (a pair's own, sent)
         if(actor != (SelfActor()?.Address ?? 0) && RemoteFor(actor) is { PenisMode: { } sent }) return sent == PenisNone;
         RequestSkin(actor);
@@ -48,7 +47,7 @@ public sealed partial class Plugin {
     }
 
     /// <summary>For the words only (asked before the models are read): fingered - or, not known yet, a woman.</summary>
-    private bool FingeredInWords(nint actor) => Fingered(actor) ?? (actor != 0 && DrawnFemale(actor) && !DrawnLalafell(actor));
+    private bool FingeredInWords(nint actor) => Fingered(actor) ?? (actor != 0 && DrawnFemale(actor));
 
     /// <summary>Whether a DPS is in her pussy already (then no fingers in it too).</summary>
     private bool PussyTaken(nint actor) {
@@ -280,9 +279,8 @@ public sealed partial class Plugin {
                         outward = SafeNormal(Vector3.Cross(along, Vector3.Transform(Vector3.UnitX, toy.Turn)), Vector3.UnitZ);
                         size = GripSize;
                     } else if(finger) {
-                        // (no shaft: her pussy - not with a Lalafell's hand, not while a DPS is in it, and one hand in her only)
+                        // (no shaft: her pussy - not while a DPS is in it, and one hand in her only)
                         var said = LoggingOn && renderFrame % 120 == 0;
-                        if(DrawnLalafell(on)) continue;
                         if(PussyTaken(from)) { if(said) Log.Warning($"[hand dps] {NameOf(from)}'s pussy has a DPS in it - the {SideName[side]} hand leaves it"); continue; }
                         if(handDps.TryGetValue((on, 1 - side), out var other) && other.From == from && other.Hold.Finger) {
                             if(said) Log.Warning($"[hand dps] {NameOf(on)}'s other hand is in {NameOf(from)} already - the {SideName[side]} hand does nothing");

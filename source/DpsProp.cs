@@ -193,7 +193,7 @@ public sealed partial class Plugin {
         dpsPropInto = -1;
         dpsPropShown = -1;
         dpsPropDeep = 0f;
-        if(!dpsPropOn || !config.DpsOn || SelfLalafell || SelfActor() is not { } self) { propShaft = null; dpsPropHandActor = 0; return; }
+        if(!dpsPropOn || !config.DpsOn || SelfActor() is not { } self) { propShaft = null; dpsPropHandActor = 0; return; }
         var rest = DpsPropJoints;
         if(!Root(self.Address, out var at, out var turn, out var selfScale)) return;
         WantLeashActor(self.Address, DpsPropSlot, DpsPropLook);

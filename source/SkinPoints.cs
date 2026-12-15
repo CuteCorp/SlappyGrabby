@@ -1101,11 +1101,9 @@ public sealed partial class Plugin {
         which.Clear();
         var body = BodyFor(who);
         var noHair = pickNoHair || HairRefused(who);
-        var lala = LalaGuard(who);
         void One(int n) {
             var v = cloud.Vertices[n];
             if(noHair && v.Area == TouchArea.Hair) return;   // (a kiss: the hair isn't there - the skin behind it is what's picked; or their hair's off)
-            if(lala && (LalaOff(v.Kind) || v.Area == TouchArea.Hips)) return;   // (a Lalafell's - or yours one: not these)
             var sum = Vector3.Zero;
             var total = 0f;
             for(var k = 0; k < v.Bones.Length; k++) {

@@ -28,7 +28,7 @@ public sealed partial class Plugin {
     internal bool ReceiverClimaxOn => clock.Elapsed.TotalSeconds - receiverClimaxAt < ReceiverBuild + ReceiverPeak + ReceiverAfter;
 
     internal bool ReceiverClimaxStart() {
-        if(SelfLalafell || SelfActor() is null) return false;
+        if(SelfActor() is null) return false;
         receiverClimaxAsked = true;
         return true;
     }
@@ -53,7 +53,7 @@ public sealed partial class Plugin {
         if(receiverClimaxAsked) { receiverClimaxAsked = false; receiverClimaxAt = now; receiverWaveNext = 0; }
         var t = now - receiverClimaxAt;
         if(t > ReceiverBuild + ReceiverPeak + ReceiverAfter || t < 0) return;
-        if(!config.Enabled || SelfLalafell || SelfActor() is not { } self) return;
+        if(!config.Enabled || SelfActor() is not { } self) return;
         var me = self.Address;
         var pose = Pose(me, out _);
         if(pose == null || pose->ModelInSync == 0) return;

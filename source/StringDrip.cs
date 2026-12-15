@@ -68,7 +68,7 @@ public sealed partial class Plugin {
         if(now > stringUntil && !stringFalling) { stringSpot = -1; return; }
         if(!config.Enabled || SelfActor() is not { } self) { stringSpot = -1; return; }
         // (whose: yours - or a pair's tip, shown here)
-        if(stringActor == 0 ? SelfLalafell : !ObjectAlive(stringActor) || DrawnLalafell(stringActor)) { stringSpot = -1; return; }
+        if(!ObjectAlive(stringActor)) { stringSpot = -1; return; }
         var me = stringActor != 0 ? stringActor : self.Address;
         Vector3 outward, mouth;
         if(stringSpot == 2) {

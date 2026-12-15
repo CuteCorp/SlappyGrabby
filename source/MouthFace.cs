@@ -108,7 +108,7 @@ public sealed partial class Plugin {
                 // licker set it; nothing counted)
                 if(!prop) MoanImpact(s.From, s.Speed);
                 FaceImpact(s.On, s.Speed * 0.5f);
-                if(!ObjectAlive(s.On) || DrawnLalafell(s.On)) continue;
+                if(!ObjectAlive(s.On)) continue;
                 var lickVolume = OralSetOf(s.On).LickVolume;
                 if(lickVolume <= 0.001f || !DpsSoundHeard(s.On) || (mouthSounds.TryGetValue(s.On, out var licked) && now < licked.BusyUntil) || random.NextDouble() > 0.7) continue;
                 var (lickFamily, lickTakes) = (KissPacks[1].Family, KissPacks[1].Takes);
@@ -126,7 +126,7 @@ public sealed partial class Plugin {
                 if(s.On == counting.Address) { config.StatSucksGiven++; statsUnsaved = true; }
                 if(s.From == counting.Address) { config.StatSucksTaken++; statsUnsaved = true; }
             }
-            if(!ObjectAlive(s.On) || DrawnLalafell(s.On)) continue;
+            if(!ObjectAlive(s.On)) continue;
             var (sucks, gags, suckVolume, suckPick, gagPick, gagVolume) = BjSettingsOf(s.On);
             sucks &= suckVolume > 0.001f;
             gags &= gagVolume > 0.001f;

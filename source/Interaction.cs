@@ -116,7 +116,7 @@ public sealed partial class Plugin {
         var kissKey = CapturingKey == 0 && config.KissKey != 0 && ComboDown(config.KissKey);
         KissKeyPress(kissKey);
         var held = config.Enabled && renderHook != null && renderHook.IsEnabled && CapturingKey == 0 &&
-            Client.IsLoggedIn && (grabOn || group || kissKey) && !(SelfLalafell && kissKey) &&
+            Client.IsLoggedIn && (grabOn || group || kissKey) && !(kissKey) &&
             !Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] && !InPvPMatch &&   // never in combat / PvP
             (config.InGpose || !Client.IsGPosing) && (config.InDuty || !InDuty || InCutscene);
         // (the kiss key held - or, kissing on, the group key: the mouse is the lips'; the grab key still grabs)
@@ -181,7 +181,7 @@ public sealed partial class Plugin {
         var looseHovered = hovered >= 0 && ZoneDef.All[targets[hovered].Zone].Kind is ZoneKind.Ears or ZoneKind.Tail;
         var hairHovered = hovered >= 0 && ZoneDef.All[targets[hovered].Zone].Kind == ZoneKind.Hair;
         if(config.MeshPick && !looseHovered && CameraPosition(out var pickCamera)) {
-            // (anyone in reach - not only those with a circle: a Lalafell has few of them, the skin's what's picked)
+            // (anyone in reach - not only those with a circle: the skin's what's picked)
             var actors = new List<nint>(pickActors);
             foreach(var t in targets) if(!actors.Contains(t.Actor)) actors.Add(t.Actor);
             bool picked;
@@ -407,7 +407,7 @@ public sealed partial class Plugin {
         if(!CameraPosition(out var camera)) return;
         var self = Objects.LocalPlayer;
         foreach(var obj in Objects) {
-            if(obj is not Dalamud.Game.ClientState.Objects.Types.ICharacter) continue;   // (Lalafell too: only some parts - LalaGuard)
+            if(obj is not Dalamud.Game.ClientState.Objects.Types.ICharacter) continue;
             // in GPose the world's characters stay behind, hidden, under the GPose copies: only the copies count
             if(Client.IsGPosing && obj.ObjectIndex < 200) continue;
             if(HiddenForClone(obj.Address)) continue;   // (an NPC hidden while its copy walks with you)
@@ -454,7 +454,6 @@ public sealed partial class Plugin {
             for(var z = 0; z < ZoneDef.All.Length; z++) {
                 var zone = ZoneDef.All[z];
                 if(!everything && !config.ZoneOn(zone.Kind)) continue;
-                if(LalaOff(zone.Kind) && LalaGuard(actor)) continue;
                 if(zone.Kind is ZoneKind.Skin or ZoneKind.Hand) continue;   // (by the skin itself, no circle)
                 if(zone.Kind == ZoneKind.Hair) {
                     // hair: one circle, on the lock nearest the mouse where it's nearest (everything: on the lock being

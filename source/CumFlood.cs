@@ -42,7 +42,7 @@ public sealed partial class Plugin {
     /// <summary>A flood out of a hole of yours (0 pussy, 1 anus) - false: that hole isn't set up (or it can't now).</summary>
     /// <summary><paramref name="extreme"/>: the extreme flood - a waterfall of it; else a real amount, let out gently.</summary>
     internal bool FloodStart(int hole, bool extreme = false) {
-        if(SelfLalafell || SelfActor() is null) return false;
+        if(SelfActor() is null) return false;
         hole = Math.Clamp(hole, 0, 1);
         if(MyHole(hole) is not { Set: true }) return false;
         floodExtremeNext = extreme;
@@ -60,7 +60,7 @@ public sealed partial class Plugin {
     private nint floodActor, pendingFloodActor;   // (whose flood it is - 0 yours)
     private readonly System.Collections.Concurrent.ConcurrentQueue<(RemotePlayer Remote, int Hole, bool Extreme)> remoteFloods = new();
 
-    private string FloodSyncState() => floodSentCount == 0 || SelfLalafell ? string.Empty :
+    private string FloodSyncState() => floodSentCount == 0 ? string.Empty :
         $",\"fd\":[{floodSentCount},{floodSentHole},{(floodSentExtreme ? 1 : 0)}]";
 
     private void ReceiveFloodSync(RemotePlayer remote, System.Text.Json.JsonElement d) {
@@ -75,7 +75,7 @@ public sealed partial class Plugin {
     private void UpdateRemoteFloods() {
         while(remoteFloods.TryDequeue(out var f)) {
             var who = f.Remote.Owner;
-            if(who == 0 || !ObjectAlive(who) || DrawnLalafell(who) || !config.Enabled) continue;
+            if(who == 0 || !ObjectAlive(who)  || !config.Enabled) continue;
             if(DpsHoleFor(who, f.Hole) is not { Set: true }) continue;
             floodExtremeNext = f.Extreme;
             pendingFloodActor = who;
@@ -126,7 +126,7 @@ public sealed partial class Plugin {
         if(floodHole < 0) return;
         if(!config.Enabled || SelfActor() is not { } self) { EndFlood(); return; }
         // (whose: yours - or a pair's, shown here)
-        if(floodActor == 0 && SelfLalafell) { EndFlood(); return; }
+        if(floodActor == 0) { EndFlood(); return; }
         if(floodActor != 0 && !ObjectAlive(floodActor)) { EndFlood(); return; }
         var me = floodActor != 0 ? floodActor : self.Address;
         var t = now - floodAt;

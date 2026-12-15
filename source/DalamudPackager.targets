@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+    <!-- Replaces DalamudPackager's default targets (it imports this file instead when it exists) so that
+         VersionComponents reaches the packager: the manifest says 0.1.1273, as repo.json does,
+         not 0.1.1273.0. The plugin's metadata comes from GrabbySlappy.json. Release builds also make latest.zip. -->
+    <Target Name="PackagePlugin" AfterTargets="Build">
+        <DalamudPackager ProjectDir="$(ProjectDir)"
+                         OutputPath="$(OutputPath)"
+                         AssemblyName="$(AssemblyName)"
+                         VersionComponents="$(VersionComponents)"
+                         MakeZip="$([System.String]::Equals('$(Configuration)', 'Release'))"/>
+    </Target>
+</Project>

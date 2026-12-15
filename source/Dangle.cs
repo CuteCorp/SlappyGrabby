@@ -343,9 +343,8 @@ public sealed partial class Plugin {
 
     private unsafe void DangleOne(nint actor, int mask, float[] strengths, double now, Dictionary<nint, LooseRun> looseRuns, int styleAt, bool anyDistance = false) {
         var style = LooseStyleOf(styleAt);
-        // (no penis on a Lalafell; and not while it's a DPS giver's - the DPS has it then)
-        if(DrawnLalafell(actor) || SelfLalafell) mask &= ~LoosePenis;
-        else if((mask & LoosePenis) != 0) {
+        // (not while it's a DPS giver's - the DPS has it then)
+        if((mask & LoosePenis) != 0) {
             foreach(var d in dpsNow) if(d.From == actor) { mask &= ~LoosePenis; break; }
             // (a hand stroking it - a pair's on their own, say, a DPS not known here: it's the stroke's then too)
             if(PenisZone >= 0 && AnyHandOn(actor, PenisZone) is { Stroking: true }) mask &= ~LoosePenis;
@@ -591,7 +590,7 @@ public sealed partial class Plugin {
         changed |= Part("Legs", LooseLegs);
         changed |= Part("Feet", LooseFeet);
         changed |= Part("Tail", LooseTail);
-        if(!SelfLalafell) changed |= Part("Penis", LoosePenis);
+        changed |= Part("Penis", LoosePenis);
         return changed;
 
         bool Part(string label, int bit) {
