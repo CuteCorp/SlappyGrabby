@@ -37,7 +37,7 @@ public sealed partial class Plugin {
 
     // (your body's climaxes: counted and sent - pairs' plugins show your body coming, as they show a shaft's)
     private int receiverStartCount;
-    private string ReceiverState() => receiverStartCount == 0 || SelfLalafell ? string.Empty : $",\"rc\":{receiverStartCount}";
+    private string ReceiverState() => receiverStartCount == 0 ? string.Empty : $",\"rc\":{receiverStartCount}";
 
     private void ReceiveReceiver(RemotePlayer remote, System.Text.Json.JsonElement d) {
         var count = d.TryGetProperty("rc", out var rc) && rc.ValueKind == System.Text.Json.JsonValueKind.Number && rc.TryGetInt32(out var n) ? n : 0;

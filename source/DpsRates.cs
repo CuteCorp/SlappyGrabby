@@ -107,7 +107,7 @@ public sealed partial class Plugin {
     }
 
     // ("rk": this plugin takes what's asked of it - an older one doesn't: no slider for theirs)
-    private string RateState() => !config.DpsOn || SelfLalafell ? string.Empty : ",\"rk\":1" + rateWishText;
+    private string RateState() => !config.DpsOn ? string.Empty : ",\"rk\":1" + rateWishText;
 
     private static void ReceiveRates(RemotePlayer remote, JsonElement d) {
         remote.RatesTaken = d.TryGetProperty("rk", out var rk) && rk.ValueKind == JsonValueKind.Number;
@@ -148,7 +148,7 @@ public sealed partial class Plugin {
         // (asked of you - by the one your hand, your mouth is on: taken on, each change once)
         var mine = me != 0 ? MyIdent() : string.Empty;
         HashSet<(string, int)>? heard = null;
-        if(mine.Length > 0 && config.Enabled && !SelfLalafell)
+        if(mine.Length > 0 && config.Enabled)
             foreach(var remote in remotes.Values) {
                 if(remote.Owner == 0 || remote.RateWishes is not { Length: > 0 } wishes) continue;
                 foreach(var wish in wishes) {

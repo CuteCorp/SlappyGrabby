@@ -61,7 +61,7 @@ public sealed partial class Plugin {
     private void UpdateTitsCrouch() {
         var me = SelfActor()?.Address ?? 0;
         nint from = 0;
-        if(me != 0 && config.Enabled && !Client.IsGPosing && !SelfLalafell)
+        if(me != 0 && config.Enabled && !Client.IsGPosing)
             foreach(var d in dpsNow) if(d.Which == DpsTits && d.On == me && d.From != me) { from = d.From; break; }
         if(from == 0) {
             // (over: up again - if it was this that took you down)

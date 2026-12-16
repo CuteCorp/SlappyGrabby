@@ -47,7 +47,7 @@ public sealed partial class Plugin {
     }
 
     internal bool SoloSeqStart() {
-        if(SelfLalafell || SelfActor() == null || SoloSeqOn || ClimaxOn || ReceiverClimaxOn || SequenceOn || Client.IsGPosing) return false;
+        if(SelfActor() == null || SoloSeqOn || ClimaxOn || ReceiverClimaxOn || SequenceOn || Client.IsGPosing) return false;
         soloMine = new SoloRun { At = clock.Elapsed.TotalSeconds };
         soloMineCame = false;
         soloSeqCount++;
@@ -60,7 +60,7 @@ public sealed partial class Plugin {
     /// <summary>Someone else's body coming, shown here - no build-up (a pair's, as they tell it; your copy, fingered or
     /// licked in a climax with you).</summary>
     private void OtherReceiverStart(nint actor) {
-        if(actor == 0 || actor == (SelfActor()?.Address ?? 0) || DrawnLalafell(actor)) return;
+        if(actor == 0 || actor == (SelfActor()?.Address ?? 0)) return;
         // (in their own climax, fingering themselves: its coming is this one - shown already, with the rest of it)
         if(soloRuns.TryGetValue(actor, out var going) && !going.SpasmOnly && clock.Elapsed.TotalSeconds - going.At < SoloLength) return;
         if(soloRuns.Count > 32) soloRuns.Clear();
@@ -146,7 +146,7 @@ public sealed partial class Plugin {
 
     // ---------------------------------------------------------------- sent, taken
 
-    private string SoloSeqState() => !SoloSeqOn || SelfLalafell ? string.Empty
+    private string SoloSeqState() => !SoloSeqOn ? string.Empty
         : FormattableString.Invariant($",\"ssq\":[{soloSeqCount},{Math.Floor(clock.Elapsed.TotalSeconds - soloMine.At):0}]");
 
     private void ReceiveSoloSeq(RemotePlayer remote, System.Text.Json.JsonElement d) {
@@ -182,12 +182,12 @@ public sealed partial class Plugin {
     /// coming (yours: ReceiverClimax.cs, as any climax of your body's).</summary>
     private unsafe void ApplySoloBodies(double now) {
         if(!config.Enabled || Client.IsGPosing) return;
-        if(SelfActor() is { } self && !SelfLalafell) {
+        if(SelfActor() is { } self) {
             var mine = now - soloMine.At;
             if(mine >= 0 && mine < SoloLength) SoloBuildBody(self.Address, hands, mine);
         }
         foreach(var (actor, run) in soloRuns) {
-            if(!ObjectAlive(actor) || DrawnLalafell(actor) || FarFromCamera(actor)) continue;
+            if(!ObjectAlive(actor) || FarFromCamera(actor)) continue;
             var t = now - run.At;
             if(t < 0) continue;
             var set = RemoteFor(actor)?.Hands;

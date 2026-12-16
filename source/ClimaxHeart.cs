@@ -288,21 +288,21 @@ public sealed partial class Plugin {
 
     /// <summary>The climax key, /slappy dps climax: as the big heart.</summary>
     internal void ClimaxCommand() {
-        if(SelfActor() == null || SelfLalafell) { Chat.Print("[Slappy & Grabby] can't now"); return; }
+        if(SelfActor() == null) { Chat.Print("[Slappy & Grabby] can't now"); return; }
         if(SequenceOn || ClimaxOn) return;
         HeartClimax(DpsSpeedGroup().Count > 0, clock.Elapsed.TotalSeconds);
     }
 
     /// <summary>The cum key, /slappy cum: as the heart's Cum.</summary>
     internal void CumCommand() {
-        if(SelfActor() is not { } me || SelfLalafell) { Chat.Print("[Slappy & Grabby] can't now"); return; }
+        if(SelfActor() is not { } me) { Chat.Print("[Slappy & Grabby] can't now"); return; }
         if(ClimaxOn) return;
         HeartButton(0, me.Address, false, clock.Elapsed.TotalSeconds);
     }
 
     /// <summary>The aimed cum key, /slappy cum aim: as the heart's Aimed cum - click where it goes.</summary>
     internal void CumAimCommand() {
-        if(SelfActor() == null || SelfLalafell || ClimaxOn) return;
+        if(SelfActor() == null || ClimaxOn) return;
         CumAimBegin();
     }
 
