@@ -257,7 +257,7 @@ public sealed partial class Plugin {
 
         // (the order they're listed in)
         private static readonly int[] DpsOrder = { 0, 2, 1 };
-        private static readonly int[] DpsGoOrder = { 0, 2, 1, DpsLeftHand, DpsRightHand };
+        private static readonly int[] DpsGoOrder = { 0, 2, 1, DpsTits, DpsLeftHand, DpsRightHand };
 
         internal bool Dps(Settings config) {
             var changed = false;
@@ -287,6 +287,15 @@ public sealed partial class Plugin {
                 if(ImGui.IsItemHovered()) ImGui.SetTooltip("Ends it - yours, and anyone's with you. Also: /slappy stop, or walking 5 m away.");
                 ImGui.SameLine();
                 ImGui.TextDisabled("Target a pair first. They're asked, unless they ticked DPS for you.");
+                // (together without a DPS: just to come on each other)
+                if(ImGui.Button("Group with target##cumgroup")) plugin.CumGroupToggle();
+                if(ImGui.IsItemHovered()) ImGui.SetTooltip("No DPS: you can come on each other - /slappy group");
+                if(plugin.cumGroup.Count > 0) {
+                    ImGui.SameLine();
+                    if(ImGui.Button("Clear group##cumgroup")) plugin.CumGroupClear();
+                    ImGui.SameLine();
+                    ImGui.TextDisabled($"{plugin.cumGroup.Count} added");
+                }
             }
 
             ImGui.Spacing();
@@ -306,7 +315,8 @@ public sealed partial class Plugin {
             // (lit while they're in use: something in your pussy or butthole - or yours in someone's)
             var takingLow = TakingIn(0) || TakingIn(1);
             var givingLow = plugin.GivingIn(0) || plugin.GivingIn(1);
-            var givingHand = plugin.GivingIn(DpsLeftHand) || plugin.GivingIn(DpsRightHand);   // (yours in a hand - someone's, or your own)
+            var givingHand = plugin.GivingIn(DpsLeftHand) || plugin.GivingIn(DpsRightHand);
+            var titsBusy = plugin.GivingIn(DpsTits);   // (yours between someone's breasts)   // (yours in a hand - someone's, or your own)
             if(DpsSection(2, "Plap Impact Sounds###dpssound", takingLow)) {
                 ImGui.Indent();
                 const string offReceiver = "Impacts sound off the one being entered - their sound, as loud as they set it.\nThe mouth has none.";
@@ -450,6 +460,28 @@ public sealed partial class Plugin {
                 ImGui.Unindent();
             }
             // (your mouth on a pussy: the head licks by itself - lit while it's on one)
+            // (between the breasts: lit while a shaft's between yours)
+            if(DpsSection(16, "Titjob###dpstitjob", TakingIn(DpsTits), isNew: true)) {
+                ImGui.Indent();
+                ImGui.SetNextItemWidth(160 * Scale);
+                var titsMove = Math.Clamp(config.TitsMove, 0f, 2f) * 100f;
+                if(ImGui.SliderFloat("Breast movement##titsmove", ref titsMove, 0f, 200f, "%.0f%%")) { config.TitsMove = Math.Clamp(titsMove / 100f, 0f, 2f); changed = true; }
+                if(ImGui.IsItemClicked(ImGuiMouseButton.Right)) { config.TitsMove = 0.5f; changed = true; }
+                if(ImGui.IsItemHovered()) ImGui.SetTooltip("How far your breasts go up and down it (right-click: 50%)");
+                changed |= ImGui.Checkbox("Mirror tits##titsmirror", ref config.TitsMirror);
+                if(ImGui.IsItemHovered()) ImGui.SetTooltip("One goes up as the other goes down.");
+                ImGui.SetNextItemWidth(160 * Scale);
+                var titsBob = Math.Clamp(config.TitsBob, 0f, 3f) * 100f;
+                if(ImGui.SliderFloat("Body bob##titsbob", ref titsBob, 0f, 300f, "%.0f%%")) { config.TitsBob = Math.Clamp(titsBob / 100f, 0f, 3f); changed = true; }
+                if(ImGui.IsItemClicked(ImGuiMouseButton.Right)) { config.TitsBob = 0.25f; changed = true; }
+                if(ImGui.IsItemHovered()) ImGui.SetTooltip("How much your body bobs with them (right-click: 25%)");
+                ImGui.SetNextItemWidth(160 * Scale);
+                var titsDepth = Math.Clamp(config.TitsDepth, -0.04f, 0.04f) * 100f;
+                if(ImGui.SliderFloat("Depth##titsdepth", ref titsDepth, -4f, 4f, "%.1f cm")) { config.TitsDepth = Math.Clamp(titsDepth / 100f, -0.04f, 0.04f); changed = true; }
+                if(ImGui.IsItemClicked(ImGuiMouseButton.Right)) { config.TitsDepth = 0f; changed = true; }
+                if(ImGui.IsItemHovered()) ImGui.SetTooltip("How deep between them it sits: more, closer to your chest (right-click: 0)");
+                ImGui.Unindent();
+            }
             if(DpsSection(15, "Pussy licking###dpslicking", plugin.LickingNow())) {
                 ImGui.Indent();
                 changed |= ImGui.Checkbox("Licks##orallick", ref config.OralLick);
@@ -477,12 +509,12 @@ public sealed partial class Plugin {
             // (the butthole, the pussy: they open round it - each lit while something's in it)
             changed |= HoleHeader(6, "Anus###dpsbutthole", 1, ref config.ButtholeOpens, ref config.ButtholeStrength, ref config.ButtholeGapes, config);
             changed |= HoleHeader(7, "Pussy###dpspussy", 0, ref config.PussyOpens, ref config.PussyStrength, ref config.PussyGapes, null);
-            if(DpsSection(8, "Facial expressions###dpsfaces", takingLow || givingLow || plugin.GivingIn(2) || givingHand)) {
+            if(DpsSection(8, "Facial expressions###dpsfaces", takingLow || givingLow || plugin.GivingIn(2) || givingHand || titsBusy)) {
                 ImGui.Indent();
                 changed |= plugin.DrawFaces();
                 ImGui.Unindent();
             }
-            if(DpsSection(9, "Moans (Voice volume)###dpsmoans", takingLow || givingLow || plugin.GivingIn(2) || givingHand)) {
+            if(DpsSection(9, "Moans (Voice volume)###dpsmoans", takingLow || givingLow || plugin.GivingIn(2) || givingHand || titsBusy)) {
                 ImGui.Indent();
                 changed |= plugin.DrawMoans();
                 ImGui.Unindent();
@@ -506,7 +538,7 @@ public sealed partial class Plugin {
                 if(!config.ClimaxUi) ImGui.EndDisabled();
                 ImGui.Unindent();
             }
-            if(DpsSection(12, "Cum###dpscum", plugin.DripTestBusy || plugin.ClimaxOn || takingLow || givingLow || givingHand || plugin.GivingIn(2), isNew: true)) {   // (lit: your holes used, yours stroked or sucked - not while you stroke or suck someone)
+            if(DpsSection(12, "Cum###dpscum", plugin.DripTestBusy || plugin.ClimaxOn || takingLow || givingLow || givingHand || plugin.GivingIn(2) || titsBusy, isNew: true)) {   // (lit: your holes used, yours stroked or sucked - not while you stroke or suck someone)
                 ImGui.Indent();
                 changed |= CumSettings(config);
                 ImGui.Unindent();
@@ -528,12 +560,12 @@ public sealed partial class Plugin {
         // no bars - and each one's "in use" kept for the list)
         internal int dpsDetail = -1;
         internal static readonly string[] DpsSectionNames = { "Hands", "", "Impact sounds", "Jiggle", "Bulge", "Blowjob", "Anus", "Pussy", "Faces", "Moans", "Knot", "Dangling limbs", "Cum", "Penis", "Climax", "Licking" };
-        internal readonly bool[] dpsSectionLit = new bool[16];
+        internal readonly bool[] dpsSectionLit = new bool[17];
 
         /// <summary>One of the DPS settings' sections: its bar (lit while in use) - or, the window showing one at a time,
         /// whether it's the one picked.</summary>
         internal bool DpsSection(int index, string label, bool lit, Vector4? litColour = null, bool isNew = false) {
-            if(index is >= 0 and < 16) dpsSectionLit[index] = lit;
+            if(index is >= 0 and < 17) dpsSectionLit[index] = lit;
             if(dpsDetail >= 0) return index == dpsDetail;
             var colour = litColour ?? new Vector4(0.75f, 0.25f, 0.55f, 0.85f);
             if(lit) {
@@ -573,6 +605,9 @@ public sealed partial class Plugin {
             ImGui.SetNextItemWidth(220 * Scale);
             var style = config.CumDroplets ? 1 : 0;
             if(ImGui.Combo("Style##cum", ref style, CumStyleNames, CumStyleNames.Length)) { config.CumDroplets = style == 1; changed = true; }
+            ImGui.SetNextItemWidth(220 * Scale);
+            var shape = config.CumSplats ? 1 : 0;
+            if(ImGui.Combo("Shape##cum", ref shape, CumShapeNames, CumShapeNames.Length)) { config.CumSplats = shape == 1; changed = true; }
             ImGui.SetNextItemWidth(220 * Scale);
             var thick = (int)MathF.Round(config.CumThickness * 100f);
             if(ImGui.SliderInt("Thickness##cum", ref thick, 40, 200, "%d%%")) { config.CumThickness = Math.Clamp(thick / 100f, 0.4f, 2f); changed = true; }
@@ -620,6 +655,7 @@ public sealed partial class Plugin {
         }
 
         private static readonly string[] CumStyleNames = { "Ropes", "Ropes+Droplets" };
+        private static readonly string[] CumShapeNames = { "Smooth", "Splats" };
 
         /// <summary>The Penis dropdown: whether you shoot taking it - and the tip's opening, where the shots come from.</summary>
         private bool PenisSettings(Settings config) {
@@ -733,6 +769,8 @@ public sealed partial class Plugin {
             ImGui.SetNextItemWidth(160 * Scale);
             var percent = Math.Clamp(strength, 0f, 2f) * 100f;
             if(ImGui.SliderFloat($"##holestrength{which}", ref percent, 0f, 200f, "%.0f%%")) { strength = Math.Clamp(percent / 100f, 0f, 2f); changed = true; }
+            changed |= ImGui.Checkbox($"Fits what's in it##holesfit{which}", ref plugin.mainConfig.HolesFit);
+            if(ImGui.IsItemHovered()) ImGui.SetTooltip("Opens as wide as it's thick.");
             changed |= ImGui.Checkbox($"Stays open after##holegapes{which}", ref gapes);
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("After a climax inside, or 2+ minutes of use.");
             if(belly != null) {
