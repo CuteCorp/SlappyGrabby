@@ -69,8 +69,7 @@ public sealed partial class Plugin {
             titsShift.TryRemove(on, out _);
             if(!ObjectAlive(on) || !ObjectAlive(run.From)) { titsRuns.TryRemove(on, out _); continue; }
             var ease = run.Kneel ? TitsKneelEase : TitsEase;
-            // (a kiss or a mouth's bob has the body meanwhile; a Lalafell: none of it)
-            if(kissWeight.ContainsKey(on) || oralPosedOn.Contains(on) || DrawnLalafell(on) || DrawnLalafell(run.From)) {
+            if(kissWeight.ContainsKey(on) || oralPosedOn.Contains(on)) {
                 run.Weight = MathF.Max(0f, run.Weight - dt / ease);
                 if(!going) titsRuns.TryRemove(on, out _);
                 continue;
@@ -416,7 +415,7 @@ public sealed partial class Plugin {
 
     private void TitsHandsFor(nint me, HandHold?[] hands, bool mine) {
         TitsRun? run = null;
-        var on = me != 0 && config.Enabled && (!mine || (config.UseHands && !SelfLalafell)) && dpsNow.Any(d => d.Which == DpsTits && d.On == me) &&
+        var on = me != 0 && config.Enabled && (!mine || (config.UseHands)) && dpsNow.Any(d => d.Which == DpsTits && d.On == me) &&
             titsRuns.TryGetValue(me, out run) && run.Weight > 0.05f;
         for(var side = 0; side < 2; side++) {
             var hold = hands[side];

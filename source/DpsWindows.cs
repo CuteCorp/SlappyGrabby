@@ -91,23 +91,21 @@ public sealed partial class Plugin {
                         var percent = (1f - plugin.holeSeeThrough) * 100f;
                         if(ImGui.SliderFloat("##holeseethrough", ref percent, 0f, 85f, "%.0f%%")) plugin.holeSeeThrough = 1f - Math.Clamp(percent, 0f, 85f) / 100f;
                         if(ImGui.IsItemHovered()) ImGui.SetTooltip("Your character drawn see-through to place the spots - on your screen only, while this window's open");
-                        if(Client.IsGPosing) { 
-                            ImGui.SetCursorScreenPos(new Vector2(rowAt.X + full - toySize.X, rowAt.Y));
-                            var toyOn = plugin.dpsPropOn;
-                            if(toyOn ? SettingsWindow.DpsHazardPill("holetoy", toyLabel, toySize) : SettingsWindow.DpsPill("holetoy", toyLabel, toySize, SettingsWindow.DpsPinkLit, true)) plugin.dpsPropOn = !toyOn;
-                            if(ImGui.IsItemHovered()) ImGui.SetTooltip(toyOn ? "Put the test toy away" : "A pink toy of your own, on your screen only, going in and out by itself - you react to it as to a pair's");
-                        }
+                        ImGui.SetCursorScreenPos(new Vector2(rowAt.X + full - toySize.X, rowAt.Y));
+                        var toyOn = plugin.dpsPropOn;
+                        if(toyOn ? SettingsWindow.DpsHazardPill("holetoy", toyLabel, toySize) : SettingsWindow.DpsPill("holetoy", toyLabel, toySize, SettingsWindow.DpsPinkLit, true)) plugin.dpsPropOn = !toyOn;
+                        if(ImGui.IsItemHovered()) ImGui.SetTooltip(toyOn ? "Put the test toy away" : "A pink toy of your own, on your screen only, going in and out by itself - you react to it as to a pair's");
                         ImGui.SetCursorScreenPos(new Vector2(rowAt.X, rowAt.Y + pillHeight + ImGui.GetStyle().ItemSpacing.Y));
                     }
                     plugin.HoleSeeThroughApply();
                     plugin.DrawGposeProfilePicker(global);
                     // (the test toy out: its settings the same dropdown as the DPS window's - the same settings, both at once)
-                    if(plugin.dpsPropOn && (!SelfLalafell || Client.IsGPosing) && SettingsWindow.DpsHazardHeader("Test Toy###holetoysettings")) {
+                    if(plugin.dpsPropOn && SettingsWindow.DpsHazardHeader("Test Toy###holetoysettings")) {
                         ImGui.Indent();
                         if(plugin.optionsWindow.DpsToySettings(plugin.config)) plugin.Save();   // (as the DPS window: yours)
                         ImGui.Unindent();
                     }
-                    if(Client.IsGPosing) { plugin.HolePresetsBar(global); ImGui.Spacing(); }
+                    plugin.HolePresetsBar(global); ImGui.Spacing();
                     if(plugin.DrawDpsSettingsFor(c => plugin.optionsWindow.DpsConfig(c))) plugin.Save();
                     want = ImGui.GetCursorPosY();
                 }

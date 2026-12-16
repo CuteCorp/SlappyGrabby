@@ -116,7 +116,7 @@ public sealed partial class Plugin {
         var kissKey = CapturingKey == 0 && config.KissKey != 0 && ComboDown(config.KissKey);
         KissKeyPress(kissKey);
         var held = config.Enabled && renderHook != null && renderHook.IsEnabled && CapturingKey == 0 &&
-            Client.IsLoggedIn && (grabOn || group || kissKey) && !(kissKey) &&
+            Client.IsLoggedIn && (grabOn || group || kissKey) &&
             !Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] && !InPvPMatch &&   // never in combat / PvP
             (config.InGpose || !Client.IsGPosing) && (config.InDuty || !InDuty || InCutscene);
         // (the kiss key held - or, kissing on, the group key: the mouse is the lips'; the grab key still grabs)

@@ -118,8 +118,6 @@ public sealed partial class Plugin {
         if(!cumAims.IsEmpty)
             foreach(var aim in cumAims.Values)
                 if(aim.Actor != 0 && !list.Contains(aim.Actor) && ObjectAlive(aim.Actor) && (aim.Actor == testClone || RemoteFor(aim.Actor) != null)) list.Add(aim.Actor);
-        // (never on a Lalafell: nothing lands on one, nothing's aimed at one)
-        list.RemoveAll(a => a != 0 && ObjectAlive(a) && DrawnLalafell(a));
         return list.ToArray();
     }
 
@@ -308,7 +306,7 @@ public sealed partial class Plugin {
     private readonly System.Collections.Concurrent.ConcurrentQueue<(RemotePlayer Remote, bool Inside)> remoteClimaxes = new();
 
     private string ClimaxSyncState() => FloodSyncState() + HoleDripState() + (climaxSyncCount == 0 ? string.Empty : $",\"cx\":{climaxSyncCount}") +
-        (climaxStartCount == 0 ? string.Empty : $",\"cl\":[{climaxStartCount},{(climaxStartInside ? 1 : 0)}]") + (SelfLalafell ? string.Empty : CumAimState()) + CumGroupState();
+        (climaxStartCount == 0 ? string.Empty : $",\"cl\":[{climaxStartCount},{(climaxStartInside ? 1 : 0)}]") + CumAimState() + CumGroupState();
 
     private void ReceiveClimaxSync(RemotePlayer remote, System.Text.Json.JsonElement d) {
         ReceiveFloodSync(remote, d);
