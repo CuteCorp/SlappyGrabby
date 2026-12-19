@@ -45,6 +45,10 @@ public sealed partial class Plugin {
     private readonly double[] seqThrobs = { 0.15, 0.85, 1.6, 2.4, 3.3, 4.3 };
 
     internal bool SequenceOn => seqAt >= 0;
+    // (the bob's pace in it: how much faster than when it started (slower, resting) - and whose chain it plays; read by the
+    // bone update)
+    private volatile float seqOralPace = 1f;
+    private volatile nint[] seqOralGroup = Array.Empty<nint>();
     // (watching: a DPS near you that you're not in - a pair in it pressed the heart. Played here as they play it - its
     // speeding up, held deep and pumping - nobody here coming with it: theirs come from their own plugins)
     private nint seqLead;
@@ -71,6 +75,8 @@ public sealed partial class Plugin {
         seqAt = -1;
         seqPart = -1;
         seqCameAt = -1;
+        seqOralPace = 1f;
+        seqOralGroup = Array.Empty<nint>();
         moanPace = 1f;
         moanPaced.Clear();
         // (each played on at its own speed again - only what's still playing)
@@ -165,7 +171,7 @@ public sealed partial class Plugin {
                     seqGiver = seqTaker = 0;
                     var me0 = SelfActor()?.Address ?? 0;
                     // (a mouth on her pussy: the licker's the one giving it, she's taking it)
-                    foreach(var (from, on, which, _) in dpsNow) if(from == me0 || on == me0 || (testClone != 0 && (from == testClone || on == testClone))) { (seqGiver, seqTaker) = OralLicked(from, on, which) || HandFingers(from, on, which) ? (on, from) : (from, on); break; }
+                    foreach(var (from, on, which, _) in dpsNow) if(from == me0 || on == me0 || LocalOne(from) || LocalOne(on)) { (seqGiver, seqTaker) = OralLicked(from, on, which) || HandFingers(from, on, which) ? (on, from) : (from, on); break; }
                     // (the climax with it: the shots if it's yours going in, the spasms if it's in you)
                     if(SequenceWatching) {   // (watched: the giver and taker of theirs - nobody here comes)
                         foreach(var (from, on, which, _) in dpsNow) if(from == who || on == who) { (seqGiver, seqTaker) = OralLicked(from, on, which) || HandFingers(from, on, which) ? (on, from) : (from, on); break; }
@@ -185,13 +191,15 @@ public sealed partial class Plugin {
                     if(taking && !giving && MeHasPenis) ClimaxStart();
                     // (your copy - it has no plugin of its own: it comes here too - in a hole, throbbing; in a hand, shooting)
                     // (no penis on it - fingered, licked: nothing shot - its body comes, as yours would)
-                    if(testClone != 0)
+                    // (an actor of yours the same - each once)
+                    {
+                        var cameHere = new HashSet<nint>();
                         foreach(var (from, on, which, _) in dpsNow) {
-                            if(from != testClone || (on != me && on != testClone)) continue;
-                            if(OralLicked(from, on, which) || HandFingers(from, on, which)) OtherReceiverStart(testClone);
-                            if(!OralLicked(from, on, which) && Fingered(testClone) != true) OtherClimaxStart(testClone, !DpsHand(which) && which != DpsTits);
-                            break;
+                            if(!LocalOne(from) || (on != me && !LocalOne(on)) || !cameHere.Add(from)) continue;
+                            if(OralLicked(from, on, which) || HandFingers(from, on, which)) OtherReceiverStart(from);
+                            if(!OralLicked(from, on, which) && Fingered(from) != true) OtherClimaxStart(from, !DpsHand(which) && which != DpsTits);
                         }
+                    }
                     GposeGroupClimax(me);   // (GPose: the posed actors come too)
                     held: ;
                 }
@@ -215,6 +223,9 @@ public sealed partial class Plugin {
                 _ => (Climb(p.From), Climb(p.To)),
             };
             var speed = from + (to - from) * (ease * ease * (3 - 2 * ease));
+            // (a mouth bobbing on a shaft in it: paced by it too, against where it started - Oral.cs)
+            seqOralPace = seqBase > 0.01f && float.IsFinite(speed) ? speed / seqBase : 1f;
+            seqOralGroup = group.ToArray();
             foreach(var pointer in controls) {
                 var c = (hkaDefaultAnimationControl*)pointer;
                 var own = seqSpeeds.TryGetValue(pointer, out var s) ? s : 1f;

@@ -17,7 +17,7 @@ public sealed partial class Plugin {
     internal float BellyFillSent => config.BellyFills ? MathF.Round(bellyFillWant * 20f) / 20f : 0f;
 
     internal void BellyFillAdd() {
-        if(!config.BellyFills) return;
+        if(!config.BellyFills || SelfLalafell) return;
         bellyFillWant = MathF.Min(1f, bellyFillWant + BellyFillEach);
     }
 
@@ -37,6 +37,7 @@ public sealed partial class Plugin {
     }
 
     private void BellyEase(nint actor, float want, float dt, double now) {
+        if(DrawnLalafell(actor)) want = 0f;
         bellyShown.TryGetValue(actor, out var shown);
         // (swells over a couple of seconds - goes down slower, pushed out)
         shown += (want - shown) * (1 - MathF.Exp(-dt * (want > shown ? 1.2f : 0.35f)));

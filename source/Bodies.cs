@@ -31,6 +31,8 @@ public sealed partial class Plugin {
         public Matrix4x4[]? LocalDelta;            // the same in each bone's own space (against its parent): Customize+'s
                                                    // own per-bone change, whatever the pose - it carries down the chain
         public nint PreSkeleton;
+        public int LegPostFrame = -10;             // (...and the LegPreFrame that Post was measured for)
+        public int LegPreFrame = -10;              // (the frame Pre was last taken at the very end of the bone update, for the legs - KissLegs.cs)
         public hkQsTransformf[]? Drawn;            // (the bones exactly as drawn last frame - after Customize+ & co)
         public int KissPosedFrame = -10;           // (the last frame a kiss - or its crouch, a stance held after it - posed them)
     }
@@ -123,7 +125,7 @@ public sealed partial class Plugin {
         foreach(var (actor, body) in bodies) {
             var any = false;
             foreach(var spring in body.Springs) if(spring != null) { any = true; break; }
-            if(!alive.Contains(actor) || (!any && Array.IndexOf(deltaActors, actor) < 0)) { (gone ??= new()).Add(actor); continue; }
+            if(!alive.Contains(actor) || (!any && Array.IndexOf(deltaActors, actor) < 0 && Array.IndexOf(fluidDeltaActors, actor) < 0)) { (gone ??= new()).Add(actor); continue; }
             if(!any) continue;   // (kept: Customize+ is measured on it - nothing to move)
             var pose = Pose(actor, out _);
             if(pose == null || pose->ModelInSync == 0) continue;
@@ -567,8 +569,36 @@ public sealed partial class Plugin {
         return float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z);
     }
 
+    /// <summary>Lalafell are left out (they look like children) - as they're drawn: a Lalafell made another race with
+    /// Glamourer / Mare is drawn as that race (allowed); anyone made a Lalafell that way is drawn as one (left out).</summary>
+    /// <summary>You're drawn as a Lalafell: grabbing, slapping and hand holding only as LalaGuard allows; no leashing anyone - the phone and a
+    /// leash on a minion only.</summary>
+    private static bool SelfLalafell => Objects.LocalPlayer is { } me && DrawnLalafell(me.Address);
+
+    /// <summary>Lalafell (as they're drawn) - or you one: grabs, slaps and hand holding, yes; but nothing of the breasts,
+    /// butt, thighs, penis or balls, or the skin round the hips.</summary>
+    private static bool LalaGuard(nint actor) => SelfLalafell || DrawnLalafell(actor);
+    private static bool LalaOff(ZoneKind kind) => kind is ZoneKind.Butt or ZoneKind.Breasts or ZoneKind.Thighs or ZoneKind.Penis or ZoneKind.Balls;
+
     private static unsafe bool Allowed(IGameObject obj) {
         if(obj is not ICharacter || IsMinion(obj.Address)) return false;   // (minions: no body like ours - only petted and kissed, Pet.cs)
-        return true;
+        return !DrawnLalafell(obj.Address);
+    }
+
+    /// <summary>Drawn as a Lalafell: by the body it's drawn with (its skeleton's race - 1101 / 1201 / NPCs' 1104 / 1204 -
+    /// or the drawn body's own settings); not drawn yet: by the character's settings.</summary>
+    private static unsafe bool DrawnLalafell(nint actor) {
+        var character = (GameCharacter*)actor;
+        var draw = character->GameObject.DrawObject;
+        if(draw != null && draw->Object.GetObjectType() == FFXIVClientStructs.FFXIV.Client.Graphics.Scene.ObjectType.CharacterBase) {
+            var characterBase = (FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase*)draw;
+            if(characterBase->GetModelType() == FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CharacterBase.ModelType.Human) {
+                var human = (FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Human*)characterBase;
+                var code = human->RaceSexId;
+                if(code >= 101 && code <= 1899) return code / 100 is 11 or 12;
+                return human->Customize.Race == 3;
+            }
+        }
+        return character->DrawData.CustomizeData.Race == 3;
     }
 }

@@ -240,6 +240,7 @@ public sealed partial class Plugin {
     /// you come, slowing as you rest; alone (the heart's Cum, or coming as you're taken), while you come and a little after.</summary>
     private void SoundDemoBeat() {
         // (only the climax you started - not coming alone, not one you're watching; only you hear it, in your ears)
+        if(SelfLalafell) return;
         var now = clock.Elapsed.TotalSeconds;
         double t, build = 0, came = 0, rest = 0;
         if(SequenceOn && !SequenceWatching) {

@@ -22,7 +22,8 @@ public sealed partial class Plugin {
     private static readonly string[][] BallBoneNames = { new[] { "iv_kougan_l", "iv_kintama_phys_l" }, new[] { "iv_kougan_r", "iv_kintama_phys_r" } };
 
     private sealed class SoftState {
-        public double CameAt = -1e5, SpentAt = -1e5, TouchedAt;
+        public double CameAt = -1e5, SpentAt = -1e5, TouchedAt, Logged = -10;
+        public bool? RestsWas;       // (an actor of yours: dynamic on or off as it was last - changed: shown at once)
         public int Cums;             // (come since it was last soft - so many and it goes soft)
         public readonly Vector3[] BallDir = new Vector3[2], BallSpin = new Vector3[2];   // (each ball: which way it hangs, and how fast it's swinging - model)
         public bool BallOn;
@@ -59,6 +60,9 @@ public sealed partial class Plugin {
         }
         softNearby = found.OrderBy(f => f.Item2).Take(16).Select(f => f.Item1).ToArray();
     }
+    private const float ArouseBreast = 0.03f;   // (...a hand on a breast or a cheek of theirs: each - both held, as a hole in use)
+    private const float ArouseSlap = 0.09f, ArouseSlapping = 0.03f;   // (a slap on a breast or a cheek: at once - whose it is, and whose hand)
+    private const float ArouseTouching = 0.012f;   // (...and the one whose hand it is, on someone else's breast, cheek or shaft: slower)
     private const float ArouseTaking = 0.06f, ArouseGiving = 0.035f;   // (turned on: a hole / the mouth used, a hand on someone - a second's worth)
     private const float FirmByStrokes = 0.1f, FirmBySlaps = 0.7f;   // (how fast it firms: strokes and holding it, slaps - against as first made)
     private const float SoftLoose = 2f;          // (soft: how loose it hangs and swings)
@@ -75,6 +79,9 @@ public sealed partial class Plugin {
     private readonly System.Collections.Concurrent.ConcurrentQueue<nint> softCame = new();
     private readonly HashSet<int> softTouched = new();
     private readonly Dictionary<HandHold, (float GripT, bool Slapped)> softHands = new();   // (each hand on a shaft: where it was along it, its slap counted)
+
+    /// <summary>An actor with settings of its own (GPose's, or one of yours out of it) kept soft by them.</summary>
+    private bool ActorPermaSoft(nint actor) => SceneMode && gposeSettings.TryGetValue(actor, out var own) && own.PenisPermaSoft;
 
     private (bool Softens, bool Shrinks) PenisSoftOf(nint actor) {
         if(MineFor(actor)) return (config.PenisSoftens, config.BallsShrink);
@@ -176,7 +183,10 @@ public sealed partial class Plugin {
         foreach(var remote in remotes.Values) if(remote.Owner != 0 && remote.Owner != me) SoftStateOf(remote.Owner, now);
         // (nobody else's touched outside GPose - a pair's is as they have it set up, sent; in GPose, the actors you pose:
         // as you've set them)
-        if(Client.IsGPosing) foreach(var near in softNearby) if(softStates.Count < 24 && near != me && GposePenisOn(near)) SoftStateOf(near, now);
+        if(Client.IsGPosing) { foreach(var near in softNearby) if(softStates.Count < 24 && near != me && GposePenisOn(near)) SoftStateOf(near, now); }
+        // (...and, out of it, actors of your own - Actors.cs: as you've set each)
+        // (never crowded out by the pairs about: a handful at most)
+        else foreach(var actor in actorAddresses) if(GposePenisOn(actor) || ActorPermaSoft(actor)) SoftStateOf(actor, now);
         // (each hand on a shaft - yours or anyone's: a stroke's worth of sliding along it, or a slap, makes it harder)
         var touches = new Dictionary<nint, float>();
         void Hand(HandHold? hold) {
@@ -204,11 +214,34 @@ public sealed partial class Plugin {
             else Arouse(on, ArouseTaking);                                                     // (a hole or the mouth in use)
         }
         foreach(var (from, on, _, _) in handStrokesNow) if(from != on) Arouse(from, ArouseGiving);   // (stroking, fingering someone)
+        // (a hand on their breasts - a grab, Grab Tits; anyone's hand, their own too: turned on by it, each breast held)
+        // (...their butt the same; and whoever's hand it is - on someone else's breasts, butt or shaft: turned on too, slower)
+        void Breast(HandHold? hold, nint whose) {
+            if(hold == null || hold.Releasing || hold.Away || hold.Zone < 0 || hold.Zone >= ZoneDef.All.Length) return;
+            var kind = ZoneDef.All[hold.Zone].Kind;
+            // (a slap on a breast or a cheek: a good deal at once, each slap - the one slapping a little too)
+            if(hold.Slap) {
+                if(kind is not (ZoneKind.Breasts or ZoneKind.Butt or ZoneKind.Balls)) return;
+                softHands.TryGetValue(hold, out var was);
+                if(!was.Slapped) {
+                    softHands[hold] = (hold.GripT, true);
+                    if(hold.Actor != 0) aroused[hold.Actor] = (aroused.TryGetValue(hold.Actor, out var had) ? had : 0f) + ArouseSlap;
+                    if(whose != 0 && whose != hold.Actor) aroused[whose] = (aroused.TryGetValue(whose, out var gave) ? gave : 0f) + ArouseSlapping;
+                }
+                return;
+            }
+            if(kind is ZoneKind.Breasts or ZoneKind.Butt or ZoneKind.Balls) Arouse(hold.Actor, ArouseBreast);
+            if(kind is ZoneKind.Breasts or ZoneKind.Butt or ZoneKind.Balls or ZoneKind.Penis && whose != 0 && whose != hold.Actor) Arouse(whose, ArouseTouching);
+        }
+        foreach(var h in hands) Breast(h, me);
+        foreach(var remote in remotes.Values) foreach(var h in remote.Hands) Breast(h, remote.Owner);
+        foreach(var (holder, set) in gposeHands) foreach(var h in set) Breast(h, holder);
         List<nint>? gone = null;
         foreach(var (actor, s) in softStates) {
-            if(!ObjectAlive(actor)) { (gone ??= new()).Add(actor); continue; }
+            if(!ObjectAlive(actor) || DrawnLalafell(actor)) { (gone ??= new()).Add(actor); continue; }
             // (GPose: an actor's only while it has it on - its own, or yours on your own character there)
-            if(Client.IsGPosing && actor != me && RemoteFor(actor) == null && !GposePenisOn(actor)) { (gone ??= new()).Add(actor); continue; }
+            // (...and an actor of your own, out of it: the same)
+            if((Client.IsGPosing || IsActor(actor)) && actor != me && RemoteFor(actor) == null && !GposePenisOn(actor) && !ActorPermaSoft(actor)) { (gone ??= new()).Add(actor); continue; }
             var (softens, shrinks) = PenisSoftOf(actor);
             var after = (float)(now - s.CameAt - ClimaxLength);
             var spentFor = (float)(now - s.SpentAt - ClimaxLength);
@@ -232,6 +265,11 @@ public sealed partial class Plugin {
                 softLoggedAt = now;
                 Log.Warning($"[soft] yours: hard {s.Hard:0.00}, shown soft {s.Soft:0.00}, held soft {s.Held}, spent {s.Spent}, touched {direct / dt:0.000}/s, turned on {(touch - direct) / dt:0.000}/s, in use {inUse}, dynamic {SettingsFor(actor).PenisRests}, shaft {PenisModeOf(actor)}");
             }
+            if(LoggingOn && IsActor(actor) && now - s.Logged > 2) {
+                s.Logged = now;
+                var set = SettingsFor(actor);
+                Log.Warning($"[soft] actor {actor:X}: hard {s.Hard:0.00}, shown soft {s.Soft:0.00}, in use {inUse}, own settings {gposeSettings.ContainsKey(actor)}, dynamic {set.PenisRests}, physics {set.PenisPhysicsOn}, perma {ActorPermaSoft(actor)}, shaft {PenisModeOf(actor)} (0 erect, 1 flaccid, -1 none), skin read {(skins.TryGetValue(actor, out var cl) && cl.Done)}");
+            }
             if(s.Spent && !softens) s.Spent = false;
             if(s.Spent) {
                 // (just came: soft whatever happens - firms up again only after a while more of it)
@@ -252,7 +290,20 @@ public sealed partial class Plugin {
                 var idle = (float)(now - s.TouchedAt);
                 if(SettingsFor(actor).PenisRests && idle > Math.Clamp(SettingsFor(actor).PenisStaysHard, 0.5f, 60f) * 60f) s.Hard = MathF.Max(0f, s.Hard - dt / RestsOver);
             }
-            var want = s.Held || (actor == me && mainConfig.PenisPermaSoft) ? 1f : 1f - s.Hard;   // (perma soft: yours soft whatever)
+            // (perma soft: soft whatever - yours, or an actor's with settings of its own)
+            // (an actor of yours: dynamic turned on for it - soft there and then; turned off - hard at once, come or not)
+            var ownActor = IsActor(actor);
+            if(ownActor) {
+                var rests = SettingsFor(actor).PenisRests;
+                if(s.RestsWas is { } was && was != rests) {
+                    if(rests) { if(!inUse) { s.Hard = 0f; s.Soft = 1f; } }
+                    else { s.Hard = 1f; s.Spent = false; s.Cums = 0; s.Soft = 0f; }
+                }
+                s.RestsWas = rests;
+            }
+            var want = s.Held || (MineFor(actor) ? mainConfig.PenisPermaSoft : ActorPermaSoft(actor)) ? 1f : 1f - s.Hard;
+            // (...and first seen - just made: as it is from the start, not easing over from hard)
+            if(ownActor && !s.Seen) s.Soft = want;
             if(actor == me) penisSoftSent = want;
             // (a pair's own, sent: shown as they have it)
             else if(RemoteFor(actor) is { PenisSoftNow: { } theirs }) {
@@ -260,7 +311,7 @@ public sealed partial class Plugin {
                 if(!s.Seen) s.Soft = theirs;   // (first seen - a new zone: as they have it, not easing over from hard)
             }
             // (anyone else - a pair whose plugin doesn't send it, someone who's no pair: left as their model has it)
-            else if(!Client.IsGPosing) want = 0f;
+            else if(!Client.IsGPosing && !IsActor(actor)) want = 0f;
             s.Seen = true;
             s.Soft += (want - s.Soft) * (1 - MathF.Exp(-dt * (want < s.Soft ? 1.2f : 1.5f)));
             // (in someone: the shaft goes where it's put - the droop eased off, not snapped)

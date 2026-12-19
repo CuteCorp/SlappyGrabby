@@ -116,7 +116,7 @@ public sealed partial class Plugin {
         var kissKey = CapturingKey == 0 && config.KissKey != 0 && ComboDown(config.KissKey);
         KissKeyPress(kissKey);
         var held = config.Enabled && renderHook != null && renderHook.IsEnabled && CapturingKey == 0 &&
-            Client.IsLoggedIn && (grabOn || group || kissKey) &&
+            Client.IsLoggedIn && (grabOn || group || kissKey) && !(SelfLalafell && kissKey) &&
             !Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] && !InPvPMatch &&   // never in combat / PvP
             (config.InGpose || !Client.IsGPosing) && (config.InDuty || !InDuty || InCutscene);
         // (the kiss key held - or, kissing on, the group key: the mouse is the lips'; the grab key still grabs)
@@ -181,7 +181,7 @@ public sealed partial class Plugin {
         var looseHovered = hovered >= 0 && ZoneDef.All[targets[hovered].Zone].Kind is ZoneKind.Ears or ZoneKind.Tail;
         var hairHovered = hovered >= 0 && ZoneDef.All[targets[hovered].Zone].Kind == ZoneKind.Hair;
         if(config.MeshPick && !looseHovered && CameraPosition(out var pickCamera)) {
-            // (anyone in reach - not only those with a circle: the skin's what's picked)
+            // (anyone in reach - not only those with a circle: a Lalafell has few of them, the skin's what's picked)
             var actors = new List<nint>(pickActors);
             foreach(var t in targets) if(!actors.Contains(t.Actor)) actors.Add(t.Actor);
             bool picked;
@@ -407,15 +407,17 @@ public sealed partial class Plugin {
         if(!CameraPosition(out var camera)) return;
         var self = Objects.LocalPlayer;
         foreach(var obj in Objects) {
-            if(obj is not Dalamud.Game.ClientState.Objects.Types.ICharacter) continue;
+            if(obj is not Dalamud.Game.ClientState.Objects.Types.ICharacter) continue;   // (Lalafell too: only some parts - LalaGuard)
             // in GPose the world's characters stay behind, hidden, under the GPose copies: only the copies count
             if(Client.IsGPosing && obj.ObjectIndex < 200) continue;
             if(HiddenForClone(obj.Address)) continue;   // (an NPC hidden while its copy walks with you)
-            var isSelf = self != null && (obj.Address == self.Address || (Client.IsGPosing && obj.ObjectIndex >= 200 && obj.Name.TextValue == self.Name.TextValue));
+            // (Actor Hands: "yourself" is the actor whose hands they are)
+            var isSelf = selfScoped != null ? obj.Address == selfScoped.Address
+                : self != null && (obj.Address == self.Address || (Client.IsGPosing && obj.ObjectIndex >= 200 && obj.Name.TextValue == self.Name.TextValue));
             if(isSelf ? !config.Self : !config.Others) continue;
             // other players: only your pairs (GPose's own copies aside); NPCs: anyone
             if(!isSelf && obj is Dalamud.Game.ClientState.Objects.SubKinds.IPlayerCharacter &&
-               !(Client.IsGPosing && obj.ObjectIndex >= 200) && !IsPair(obj.Address) && !StrangersTest && obj.Address != testClone) continue;   // (test: anyone; your test copy)
+               !(Client.IsGPosing && obj.ObjectIndex >= 200) && !IsPair(obj.Address) && !StrangersTest && !LocalOne(obj.Address)) continue;   // (test: anyone; your test copy)
             if(Vector3.Distance(camera, obj.Position) > config.MaxDistance * 2.5f + 2) continue;
             pickActors.Add(obj.Address);
             AddTargets(obj.Address, camera, targets);
@@ -454,6 +456,7 @@ public sealed partial class Plugin {
             for(var z = 0; z < ZoneDef.All.Length; z++) {
                 var zone = ZoneDef.All[z];
                 if(!everything && !config.ZoneOn(zone.Kind)) continue;
+                if(LalaOff(zone.Kind) && LalaGuard(actor)) continue;
                 if(zone.Kind is ZoneKind.Skin or ZoneKind.Hand) continue;   // (by the skin itself, no circle)
                 if(zone.Kind == ZoneKind.Hair) {
                     // hair: one circle, on the lock nearest the mouse where it's nearest (everything: on the lock being
@@ -547,7 +550,7 @@ public sealed partial class Plugin {
             var any = false;
             foreach(var spring in body.Springs) if(spring != null) { any = true; break; }
             if(!any && press?.Target.Actor != actor && hands[0]?.Actor != actor && hands[1]?.Actor != actor && !RemoteHolds(actor) &&
-                Array.IndexOf(deltaActors, actor) < 0 && body.Pre == null) bodies.Remove(actor);
+                Array.IndexOf(deltaActors, actor) < 0 && Array.IndexOf(fluidDeltaActors, actor) < 0 && body.Pre == null) bodies.Remove(actor);
         }
     }
 

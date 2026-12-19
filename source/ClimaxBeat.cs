@@ -18,7 +18,7 @@ public sealed partial class Plugin {
     /// <summary>(Every frame, UI) the heartbeat: through the climax sequence - or, the heart's Cum, while you come.</summary>
     private void UpdateClimaxBeat() {
         var which = mainConfig.ClimaxSound;
-        if(which < 1 || which > HeartbeatTakes.Length) { beatUntil = -100; return; }
+        if(which < 1 || which > HeartbeatTakes.Length || SelfLalafell) { beatUntil = -100; return; }
         var now = clock.Elapsed.TotalSeconds;
         float gap, loud;
         if(SequenceOn) {

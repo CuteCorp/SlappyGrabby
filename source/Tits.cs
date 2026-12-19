@@ -43,6 +43,27 @@ public sealed partial class Plugin {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, TitsRun> titsRuns = new();   // (render's - the UI reads it: UpdateTitsHands)
     private readonly HashSet<int> titsTouched = new();
     private readonly HashSet<nint> titsBent = new();   // (shafts already bent into a cleavage this frame - the first one's)
+    // (a shaft between several pairs of breasts: whose were there first - it's bent into theirs, and how deep between
+    // them it sits is as they have it set, for everyone on it; they stop: the next one's)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, nint> titsLead = new();
+
+    /// <summary>(Every frame, UI - after what's going is worked out) each shaft's first pair of breasts kept, while it's still on it.</summary>
+    private void TitsLeadsFind() {
+        var list = dpsNow;
+        foreach(var (from, was) in titsLead) {
+            var still = false;
+            foreach(var d in list) if(d.Which == DpsTits && d.From == from && d.On == was) { still = true; break; }
+            if(!still) titsLead.TryRemove(from, out _);
+        }
+        foreach(var d in list) if(d.Which == DpsTits && d.From != 0 && d.On != 0) titsLead.TryAdd(d.From, d.On);
+    }
+
+    /// <summary>The one whose settings a pair of breasts on a shaft goes by: the first on that shaft - alone on it, or on none: their own.</summary>
+    private nint TitsLeadFor(nint on) {
+        if(titsLead.IsEmpty) return on;
+        foreach(var d in dpsNow) if(d.Which == DpsTits && d.On == on) return titsLead.TryGetValue(d.From, out var lead) ? lead : on;
+        return on;
+    }
     private string titsMiss = "";
     private DateTime titsTickLogged;
     private string? titsPullLogged;   // (the hands' pull last set, for the log - UpdateTitsHands)
@@ -61,7 +82,7 @@ public sealed partial class Plugin {
     private void UpdateTitsCrouch() {
         var me = SelfActor()?.Address ?? 0;
         nint from = 0;
-        if(me != 0 && config.Enabled && !Client.IsGPosing)
+        if(me != 0 && config.Enabled && !Client.IsGPosing && !SelfLalafell)
             foreach(var d in dpsNow) if(d.Which == DpsTits && d.On == me && d.From != me) { from = d.From; break; }
         if(from == 0) {
             // (over: up again - if it was this that took you down)
@@ -139,7 +160,8 @@ public sealed partial class Plugin {
             titsShift.TryRemove(on, out _);
             if(!ObjectAlive(on) || !ObjectAlive(run.From)) { titsRuns.TryRemove(on, out _); continue; }
             var ease = run.Kneel ? TitsKneelEase : TitsEase;
-            if(kissWeight.ContainsKey(on) || oralPosedOn.Contains(on)) {
+            // (a kiss or a mouth's bob has the body meanwhile; a Lalafell: none of it)
+            if(kissWeight.ContainsKey(on) || oralPosedOn.Contains(on) || DrawnLalafell(on) || DrawnLalafell(run.From)) {
                 run.Weight = MathF.Max(0f, run.Weight - dt / ease);
                 if(!going) titsRuns.TryRemove(on, out _);
                 continue;
@@ -486,7 +508,7 @@ public sealed partial class Plugin {
 
     private void TitsHandsFor(nint me, HandHold?[] hands, bool mine) {
         TitsRun? run = null;
-        var on = me != 0 && config.Enabled && (!mine || (config.UseHands)) && dpsNow.Any(d => d.Which == DpsTits && d.On == me) &&
+        var on = me != 0 && config.Enabled && (!mine || (config.UseHands && !SelfLalafell)) && dpsNow.Any(d => d.Which == DpsTits && d.On == me) &&
             titsRuns.TryGetValue(me, out run) && run.Weight > 0.05f;
         for(var side = 0; side < 2; side++) {
             var hold = hands[side];

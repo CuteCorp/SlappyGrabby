@@ -42,7 +42,7 @@ public sealed partial class Plugin {
         pullLastAt = now;
         PlayRemoteHoleDrips();
         StepFillDrips(now);   // (a hole just filled - yours, or one here with no plugin of its own: dripping)
-        if(!config.Enabled || SelfActor() is not { } self) { pullHole = -1; return; }
+        if(!config.Enabled || SelfLalafell || SelfActor() is not { } self) { pullHole = -1; return; }
         var me = self.Address;
         // which of your holes something's in now - and whose: paired in a DPS, and its tip past the opening (paired isn't
         // in - it's pulled out while the pair carries on)
@@ -89,7 +89,7 @@ public sealed partial class Plugin {
 
     private void HoleDripSent(int hole, bool stringy) { holeDripCount++; holeDripHole = hole; holeDripStringy = stringy; }
 
-    private string HoleDripState() => holeDripCount == 0 ? string.Empty :
+    private string HoleDripState() => holeDripCount == 0 || SelfLalafell ? string.Empty :
         $",\"hd\":[{holeDripCount},{holeDripHole},{(holeDripStringy ? 1 : 0)}]";
 
     private void ReceiveHoleDrip(RemotePlayer remote, System.Text.Json.JsonElement d) {
@@ -103,7 +103,7 @@ public sealed partial class Plugin {
     /// <summary>(The bone update) a pair's hole dripping: shown on them here.</summary>
     private void PlayRemoteHoleDrips() {
         while(remoteHoleDrips.TryDequeue(out var d)) {
-            if(!config.Enabled || !ObjectAlive(d.Who) || DpsHoleFor(d.Who, d.Hole) is not { Set: true }) continue;
+            if(!config.Enabled || !ObjectAlive(d.Who) || DrawnLalafell(d.Who) || DpsHoleFor(d.Who, d.Hole) is not { Set: true }) continue;
             if(d.Stringy) StringDripFor(d.Who, d.Hole); else DripStartFor(d.Who, d.Hole);
         }
     }

@@ -19,7 +19,9 @@ public sealed partial class Plugin {
 
     /// <summary>Your target into the group - or out of it again.</summary>
     internal void CumGroupToggle() {
+        if(SelfLalafell || NoFollowHere) { Say("[Slappy & Grabby] not here."); return; }
         if(Targets.Target is not { } target || RemoteFor(target.Address) is not { } remote || remote.Owner == 0) { Say("[Slappy & Grabby] target a pair first."); return; }
+        if(DrawnLalafell(remote.Owner)) return;
         var ident = IdentOf(remote.Owner);
         if(ident.Length == 0) return;
         if(cumGroup.Remove(ident)) Say($"[Slappy & Grabby] {NameOf(remote.Owner)} is out of your group.");
@@ -36,13 +38,13 @@ public sealed partial class Plugin {
     private void UpdateCumGroup() {
         var territory = (ushort)Client.TerritoryType;
         if(territory != cumGroupTerritory) { cumGroupTerritory = territory; cumGroup.Clear(); }
-        if(SelfActor() is not { } self || !config.Enabled || !Root(self.Address, out var mine, out _, out _)) { if(cumGroupActors.Length > 0) cumGroupActors = Array.Empty<nint>(); return; }
+        if(SelfActor() is not { } self || SelfLalafell || !config.Enabled || !Root(self.Address, out var mine, out _, out _)) { if(cumGroupActors.Length > 0) cumGroupActors = Array.Empty<nint>(); return; }
         List<nint>? now = null;
         var me = MyIdent();
         foreach(var (ident, remote) in remotes) {
             if(remote.Owner == 0 || !ObjectAlive(remote.Owner)) continue;
             if(!cumGroup.Contains(ident) && !(me.Length > 0 && remote.CumGroup is { } theirs && Array.IndexOf(theirs, me) >= 0)) continue;
-            if(!Root(remote.Owner, out var at, out _, out _) || Vector3.Distance(mine, at) > CumGroupWithin) continue;
+            if(DrawnLalafell(remote.Owner) || !Root(remote.Owner, out var at, out _, out _) || Vector3.Distance(mine, at) > CumGroupWithin) continue;
             (now ??= new()).Add(remote.Owner);
         }
         if(now == null) { if(cumGroupActors.Length > 0) cumGroupActors = Array.Empty<nint>(); }
@@ -50,7 +52,7 @@ public sealed partial class Plugin {
     }
 
     private string CumGroupState() {
-        if(cumGroup.Count == 0) return string.Empty;
+        if(cumGroup.Count == 0 || SelfLalafell) return string.Empty;
         var safe = cumGroup.Where(i => i.Length is > 0 and <= 128 && i.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '+' or '/' or '=')).Take(16).ToArray();
         return safe.Length == 0 ? string.Empty : ",\"cg\":[" + string.Join(",", safe.Select(i => "\"" + i + "\"")) + "]";
     }

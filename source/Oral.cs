@@ -36,6 +36,18 @@ public sealed partial class Plugin {
         return PairSentNone(actor) ? default : OralMine();
     }
 
+    /// <summary>How much further off the skin (cm; under 0: closer in) this one's licking mouth keeps - on a pussy, or a
+    /// rimjob: whose settings as OralSetOf.</summary>
+    private float LickGapOf(nint actor, bool rim) {
+        if(!MineFor(actor)) {
+            if(StyleFor(actor)?.LickGap is { } theirs) return rim ? theirs.Rim : theirs.Pussy;
+            if(PairSentNone(actor) || RemoteFor(actor) != null) return 0f;
+        }
+        var set = SettingsFor(actor);
+        var gap = rim ? set.OralRimGap : set.OralLickGap;
+        return float.IsFinite(gap) ? Math.Clamp(gap, -20f, 20f) : 0f;
+    }
+
     /// <summary>The mouth on this one is on a pussy, not a shaft: no shaft bones at all - or a woman with no penis drawn
     /// (the bones alone aren't one - IVCS has them always; not known yet: a pussy still). A man with the bones: a shaft,
     /// shown or not (dressed, it's hidden). Being measured again (a second or so after an outfit change): as last measured.</summary>
@@ -105,6 +117,7 @@ public sealed partial class Plugin {
         public float Phase;           // (where in its bob / lick it is, radians - this screen's own)
         public float Weight;          // (how far into it: eased in, and out once it's over)
         public bool Lick, Rim;
+        public float Gap;             // (a lick: the mouth this much further off the skin, cm - the one licking's own setting)
         public DpsHole MouthHole = null!;
         public OralSet Set;
         public int Frame;             // (the last frame it was going)
@@ -115,6 +128,13 @@ public sealed partial class Plugin {
         public Vector3 Wanted, Along;
         public float DepthFix, Settled, FixLevel;
         public bool FixSat;
+        // (debug logging on - HeadWatch.cs: this frame's goal found, in reach, leant to; the goal, the shaft's base and the
+        // mouth spot it was worked out from (world); or why it was let be)
+        public float Pace = 1f;       // (a bob: how much faster than set - the climax's sequence building up, eased)
+        public float Come;            // (a bob: how far it's gone down to its deepest and held there - the shaft's owner coming in it, 0..1)
+        public bool Found, InReach, Leant;
+        public Vector3 Goal, Base, Entry;
+        public string Note = string.Empty;
     }
     private readonly Dictionary<(nint From, nint On), OralRun> oralRuns = new();
     private readonly List<(nint From, nint On)> oralScratch = new();
@@ -131,6 +151,19 @@ public sealed partial class Plugin {
         Log.Warning($"[oral] bob not leant: {why}");
     }
 
+    // (the shaft's owner coming in the mouth: down to the bob's deepest in this long (s), back up to bobbing in this long after)
+    private const float OralComeDown = 0.4f, OralComeUp = 0.8f;
+    // (how much of the climax's sequence's speeding up a bob takes: half - up to about 1.4 times as fast)
+    private const float OralSeqShare = 0.5f;
+
+    /// <summary>Whether a shaft's owner is coming in what it's in right now - yours or anyone's (its throbs going, not shot out).</summary>
+    private bool ShaftComingInside(nint owner) {
+        if(SelfActor() is { } me && me.Address == owner) return ClimaxOn && cumSource == 0 && climaxInside;
+        var now = clock.Elapsed.TotalSeconds;
+        foreach(var o in otherClimaxes) if(o.Actor == owner && o.Inside && now - o.At < ClimaxLength) return true;
+        return false;
+    }
+
     // (a bob starting with the mouth further off the shaft's base than this many of its lengths, and this far above it (m,
     // of their size): knelt down to it - stood no further off it than this (m, along the floor, of their size))
     private const float OralBobKneelFar = 1.5f, OralBobKneelAbove = 0.3f, OralBobKneelReach = 0.8f;
@@ -143,6 +176,21 @@ public sealed partial class Plugin {
     private void OralCrouchFirst(nint on) {
         var level = CrouchLevelOf(on);
         if(level > 0.001f) CrouchOne(on, level, DateTime.UtcNow);
+    }
+
+    /// <summary>The one with the shaft (or the one licked), down by hand: crouched now, before the mouth's goal is measured
+    /// from their body - not from where they'd be standing up. Once a frame (not again after, ApplyCrouch).</summary>
+    private void OralCrouchOwner(nint from) {
+        // (still down on their knees from their own mouth's reach - a bob, a lick, a kiss: their legs put there now too)
+        // (...their own mouth still going on someone: that has their legs - before this, or after: not both)
+        var busy = false;
+        foreach(var (key, run) in oralRuns) if(key.On == from && run.Frame == renderFrame) { busy = true; break; }
+        if(!busy) KissStanceHoldOne(from);
+        if(crouchedEarly.Contains(from)) return;
+        var level = CrouchLevelOf(from);
+        if(level <= 0.001f) return;
+        CrouchOne(from, level, DateTime.UtcNow);
+        crouchedEarly.Add(from);
     }
 
     private const float OralEase = 0.4f;     // (s to ease in, and out)
@@ -168,17 +216,26 @@ public sealed partial class Plugin {
             var rim = false;
             foreach(var r in oralRims) if(r.From == o.From && r.On == o.On) { rim = true; break; }
             if(run.Rim != rim) { run.Rim = rim; run.Weight = 0f; }
+            run.Gap = LickGapOf(o.On, rim);
         }
         oralScratch.Clear();
         foreach(var key in oralRuns.Keys) oralScratch.Add(key);
+        // (one whose mouth is on someone while another's is on them: their own first - knelt to it before they're measured)
+        if(oralScratch.Count > 1) {
+            var owners = new HashSet<nint>();
+            foreach(var key in oralScratch) owners.Add(key.From);
+            oralScratch.Sort((a, b) => (owners.Contains(b.On) ? 1 : 0) - (owners.Contains(a.On) ? 1 : 0));
+        }
         oralPosedOn.Clear();
         foreach(var key in oralScratch) {
             var run = oralRuns[key];
             var (from, on) = key;
             var going = run.Frame == renderFrame;
             if(!ObjectAlive(from) || !ObjectAlive(on)) { oralRuns.Remove(key); continue; }
-            // (kissing: the kiss has the head; none of it; one mouth, one at a time - the first)
-            if(kissWeight.ContainsKey(on) || oralPosedOn.Contains(on)) {
+            // (kissing: the kiss has the head; a Lalafell: none of it; one mouth, one at a time - the first)
+            run.Note = string.Empty;
+            if(kissWeight.ContainsKey(on) || DrawnLalafell(on) || DrawnLalafell(from) || oralPosedOn.Contains(on)) {
+                run.Note = kissWeight.ContainsKey(on) ? "(let be: kissing)" : oralPosedOn.Contains(on) ? "(let be: the mouth's on another this frame)" : "(let be)";
                 // (let go meanwhile: eased back in after, not snapped back at full - a lick from nothing again, its lean's
                 // reach for her and all: it isn't posed meanwhile anyway)
                 run.Weight = run.Lick ? 0f : MathF.Max(0f, run.Weight - dt / (run.Kneel ? OralLickEase : OralEase));
@@ -188,8 +245,20 @@ public sealed partial class Plugin {
             try {
                 // where it is in it: on by as many a minute as set - the top of each lick (halfway round) passed, heard
                 var speed = run.Lick ? run.Set.LickSpeed : run.Set.BobSpeed;
+                // (a bob in the climax's sequence: a little faster as it builds up to coming - some of the speeding up the
+                // rest of it does - and a little slower resting after)
+                if(!run.Lick) {
+                    var sequenced = seqOralGroup;
+                    var wanted = Array.IndexOf(sequenced, from) >= 0 || Array.IndexOf(sequenced, on) >= 0 ? 1f + (seqOralPace - 1f) * OralSeqShare : 1f;
+                    run.Pace += (wanted - run.Pace) * MathF.Min(1f, dt / 0.3f);
+                    if(float.IsFinite(run.Pace)) speed *= run.Pace; else run.Pace = 1f;
+                }
+                // (a bob: the shaft's owner coming in the mouth - down to as deep as it's set to go, and held there while
+                // it lasts, the bob stopped; back to bobbing after)
+                if(!run.Lick) run.Come = Math.Clamp(run.Come + (ShaftComingInside(from) ? dt / OralComeDown : -dt / OralComeUp), 0f, 1f);
+                var held = run.Lick ? 0f : SmoothStep(run.Come);
                 var before = run.Phase / (2f * MathF.PI);
-                var after = before + dt * Math.Clamp(speed, 1f, 200f) / 60f;
+                var after = before + dt * Math.Clamp(speed, 1f, 200f) / 60f * (1f - held);
                 var topped = MathF.Floor(after - 0.5f) > MathF.Floor(before - 0.5f);
                 after -= MathF.Floor(after);
                 run.Phase = float.IsFinite(after) ? after * 2f * MathF.PI : 0f;
@@ -205,6 +274,7 @@ public sealed partial class Plugin {
                 var stroke = Vector3.Zero;
                 var sway = 0f;
                 var fresh = run.Weight <= 0f;   // (eased in again from nothing - a lick's reach for her too: KissLean)
+                OralCrouchOwner(from);
                 if(run.Lick) {
                     var s = 0.5f - 0.5f * MathF.Cos(run.Phase);
                     found = run.Rim ? OralRimGoal(from, run, out goal, out facing, out along) : OralLickGoal(from, run, out goal, out facing, out along);
@@ -217,6 +287,7 @@ public sealed partial class Plugin {
                 }
                 // (eased in while it's going and in reach - out once it's over, or out of reach)
                 var want = going && found && inReach;
+                run.Found = found; run.InReach = inReach; run.Goal = goal; run.Leant = false;
                 if(!run.Lick && going && !(found && inReach)) OralBobLog(oralBobMiss);
                 run.Weight = Math.Clamp(run.Weight + (want ? 1f : -1f) * dt / (run.Lick || run.Kneel ? OralLickEase : OralEase), 0f, 1f);
                 if(run.Weight <= 0f && !going) { oralRuns.Remove(key); continue; }
@@ -240,6 +311,7 @@ public sealed partial class Plugin {
                     kissLickFresh = run.Lick && fresh;
                     leant = KissLean(on, goal, facing, w, Vector2.Zero, 1f, legs);
                 } finally { kissLegsLick = false; kissLegsPaced = false; kissBobStroke = Vector3.Zero; kissLegsAt = null; kissLickNod = Vector3.Zero; kissLickSway = 0f; kissLickFresh = false; }
+                run.Leant = leant;
                 if(!leant) {
                     if(!run.Lick && LoggingOn) OralBobLog($"the lean failed: {kissLeanMiss}");
                     run.Weight = 0f;
@@ -286,7 +358,8 @@ public sealed partial class Plugin {
                 var lagged = run.Phase - OralClitLag;
                 var drag = -MathF.Cos(lagged) * MathF.Min(OralClitDragPerMetre * run.Set.LickLength, OralClitDragMost);
                 var press = MathF.Sin(lagged);
-                ClitNote(from, (along * drag - SafeNormal(facing, Vector3.UnitZ) * (press * press * OralClitPress * along.Length())) * w);
+                if(!run.Rim)   // (a rimjob: the mouth's behind - her clit's left alone)
+                    ClitNote(from, (along * drag - SafeNormal(facing, Vector3.UnitZ) * (press * press * OralClitPress * along.Length())) * w);
                 // (inside NaN: a lick - MouthFace.cs)
                 if(topped && w > 0.5f) mouthStrokes.Enqueue((from, on, Math.Clamp(run.Set.LickSpeed / 100f, 0.2f, 1.5f), float.NaN));
             } catch(Exception ex) { Log.Warning($"[oral] {ex.Message}"); }
@@ -311,6 +384,7 @@ public sealed partial class Plugin {
         // the mouth now: where the shaft goes in, and where a lean puts the lips
         if(!DpsHoleWorld(on, 2, run.MouthHole, out var entry, out var way)) { oralBobMiss = "no mouth spot"; return false; }
         if(!KissMouthWorld(on, out var lips)) { oralBobMiss = "no lips"; return false; }
+        run.Base = baseAt; run.Entry = entry;
         var toEntry = entry - baseAt;
         var far = toEntry.Length();
         if(!float.IsFinite(far)) { oralBobMiss = "the mouth spot not finite"; return false; }
@@ -341,7 +415,9 @@ public sealed partial class Plugin {
         // (the middle of it: halfway between the two depths - the lean's, and the knees' when knelt for it. As deep as it
         // is now: between the two, eased at each end - the stroke, off that middle)
         var middle = length * 0.5f * (run.Set.BobFrom + run.Set.BobTo);
-        var depth = length * (run.Set.BobFrom + (run.Set.BobTo - run.Set.BobFrom) * (0.5f - 0.5f * MathF.Cos(run.Phase)));
+        var down = 0.5f - 0.5f * MathF.Cos(run.Phase);
+        down += (1f - down) * SmoothStep(run.Come);   // (the shaft's owner coming: all the way down the bob, held)
+        var depth = length * (run.Set.BobFrom + (run.Set.BobTo - run.Set.BobFrom) * down);
         goal = lips + (baseAt + along * (length - middle) - entry);
         stroke = -along * (depth - middle);
         facing = along;
@@ -386,7 +462,7 @@ public sealed partial class Plugin {
         var outward = new Vector3(MathF.Sin(tilt), -MathF.Cos(tilt), 0f);
         var up = new Vector3(outward.Y, -outward.X, 0f);
         if(up.X > 0f) up = -up;
-        var cm = middle + outward * (run.Set.Tongue ? OralLickNear : OralLickNearBare);
+        var cm = middle + outward * ((run.Set.Tongue ? OralLickNear : OralLickNearBare) + run.Gap);
         var hers = kosiAt + Vector3.Transform(cm * (raceScale / 100f), kosiTurn);
         goal = herAt + Vector3.Transform(hers * herScale, herTurn);
         facing = Vector3.Transform(Vector3.Transform(outward, kosiTurn), herTurn);
@@ -403,7 +479,7 @@ public sealed partial class Plugin {
         goal = facing = along = default;
         if(!DpsHoleWorld(from, 1, DpsHoleFor(from, 1), out var at, out var way) || !Root(from, out _, out var turn, out var scale)) return false;
         var outward = -SafeNormal(way, Vector3.UnitZ);
-        var near = (run.Set.Tongue ? OralLickNear : OralLickNearBare) / 100f * scale.Y;
+        var near = ((run.Set.Tongue ? OralLickNear : OralLickNearBare) + run.Gap) / 100f * scale.Y;
         goal = at + outward * near;
         facing = outward;
         // (up their back: their up, square to the way out)

@@ -77,6 +77,7 @@ public sealed partial class Plugin {
         public float DpsSpeed = 1f;                          // (the speed they set their DPS to - 1 none)
         public int DpsSpeedSeq = -1;                         // (how many times they've changed it - -1 not sent: an older plugin)
         public int DpsSpeedSeqSeen = -1;
+        public long DpsSpeedChangedAt;                       // (when their last change of it came in here - ms; 0: none seen)
         public bool RatesTaken;                              // (their plugin takes a hand's, a mouth's speed asked of it - DpsRates.cs)
         public (string To, int Kind, float Value, int N)[]? RateWishes;   // (...and what they've asked of whose)                     // (...the last of those taken on here)
         public string Uid = string.Empty;                    // their sync code
@@ -132,6 +133,7 @@ public sealed partial class Plugin {
         public (float From, float To)? ThroatDepth;          // (...from how deep, to how deep)
         public (bool Sucks, bool Gags, float Volume, int Suck, int Gag, float GagVolume)? Bj;   // (...and the sounds from their mouth: which)
         public (bool Bob, float BobSpeed, float BobFrom, float BobTo, bool Lick, float LickSpeed, float LickLength, bool Tongue, float LickVolume)? Oral;
+        public (float Pussy, float Rim)? LickGap;   // (their licking mouth further off the skin / closer in, cm)
         public (float Move, float Bob, float Depth, bool Mirror)? Tits;   // (...and how far their breasts go, their torso bobs, between-the-breasts - Tits.cs; null: not sent, as usual)   // (...and their head bobbing / licking by itself - Oral.cs; null: not sent, none)
         public (bool Pussy, bool Butt)? Gapes;      // (DPS: their pussy, butthole stay open a while after)
         public float BellyFill;                     // (how full their belly is - 0..1)
@@ -140,6 +142,15 @@ public sealed partial class Plugin {
         public (bool On, float Strength)? Faces;                       // (their reactive faces - Faces.cs)
         public (bool On, int Voice, float Volume, float Rate)? Moan;    // (their moans - Moans.cs)
         public (bool On, float At, float Give)? Knot;        // (their shaft's knot - Knot.cs)
+        public string? GrabTitsTo;                           // (their hands on someone's breasts by Grab Tits: whose - "self" their own)
+        public int GrabTitsClimaxSeen = -1;
+        public bool GrabTitsClimaxNew;
+        public int SquirtStarts = -1, MilkStarts = -1;       // (their squirting / milk started - counted: a new one, shown - FluidSync.cs)
+        public volatile int MilkByHand;                       // (their milk coming by hand now: which nipples - FluidSync.cs)
+        public volatile (string To, int Sides)[] MilkHands = Array.Empty<(string, int)>();   // (whose breasts their hands milk - MilkKey.cs)
+        public bool MilkDripping, PussyDripping;             // (dripping on and on, as they say)
+        public FluidLook? Fluids;                            // (their liquids' spots, thickness, aim, power)
+        public (int Hole, System.Numerics.Vector3 At, float Width)[] Puddles = Array.Empty<(int, System.Numerics.Vector3, float)>();   // (their drip puddles as they lie)
         public int HoleDrips = -1;                           // (their holes' drips: sent - a new one, shown - CumPullOut.cs)
         public TipSettings? Tip;                             // (their shaft's tip as they set it up - TipSync.cs)
         public (bool On, int Sound, float Boost, bool Echo)? Plap;     // (their impact sound - Plaps.cs)
@@ -396,7 +407,7 @@ public sealed partial class Plugin {
             w.ThumbToBase = Num(h, "gb", 0f) == 1f;
             w.Stroking = Num(h, "st", 0f) == 1f;
             w.Finger = w.Stroking && zone == PenisZone && Num(h, "fg", 0f) == 1f;
-            w.FingerAnal = w.Finger && Num(h, "fa", 0f) == 1f;   // (only ever a hand DPS's: the penis's zone)
+            w.FingerAnal = w.Finger && Num(h, "fa", 0f) == 1f;   // (only ever a hand DPS's: the penis's zone, its Lalafell and Touch checks)
             var strokeSpeed = Num(h, "sp", float.NaN);
             var strokePhase = Num(h, "ph", float.NaN);
             if(w.Stroking && float.IsFinite(strokeSpeed) && float.IsFinite(strokePhase)) {
@@ -636,6 +647,8 @@ public sealed partial class Plugin {
                     if(w.To == "mself") on = w.Minion != null && owner != 0 ? CompanionOf(owner) : 0;
                     else if(w.To == "self") on = remote.Owner;
                     else on = byIdent.TryGetValue(w.To, out var found) ? found : 0;
+                    if(on == 0 || on == remote.Owner) continue;
+                    if(w.To != "mself" && !w.Balloon && (DrawnLalafell(on) || (owner != 0 && DrawnLalafell(owner)))) continue;   // (left out - whatever their side sends; a balloon: Lalafell too)
                     if(w.To != "mself" && (on == self ? !IAcceptLeash(remote.Uid) : !w.Ok)) continue;
                     lines.Add(new LeashLine { Actor = on, Side = w.Side, Slot = w.Slot, Skin = w.Skin, CuffFront = w.CuffFront, Balloon = w.Balloon, NippleRest = w.Nipple, NippleOut = w.NippleOut, Length = w.Length, SpotRest = w.To == "mself" ? null : w.Spot, SpotOut = w.SpotOut,
                         Crotch = w.Crotch, MinionRest = w.To == "mself" ? w.Minion : null });
@@ -652,6 +665,8 @@ public sealed partial class Plugin {
                 }
                 nint target = 0;
                 if(w != null) target = w.To == "self" ? remote.Owner : byIdent.TryGetValue(w.To, out var found) ? found : 0;
+                // (a Lalafell - holding or held: not the breasts, butt, thighs, penis or balls - whatever their side sends)
+                if(target != 0 && w != null && LalaOff(ZoneDef.All[w.Zone].Kind) && (DrawnLalafell(target) || (owner != 0 && DrawnLalafell(owner)))) target = 0;
                 // (their Touch tick off: their grabs / slaps don't land on you - hand holding has its own asking)
                 if(target != 0 && target == self && w != null && ZoneDef.All[w.Zone].Kind != ZoneKind.Hand && !PairTouchAllowed(remote.Uid)) target = 0;
                 // (someone else's Touch off for this one: not shown here either)
@@ -735,8 +750,10 @@ public sealed partial class Plugin {
                     var sideOfPart = SideOf(hold.Zone);
                     var best = -1;
                     var bestDistance = float.MaxValue;
+                    var lalaSkin = DrawnLalafell(target) || (owner != 0 && DrawnLalafell(owner));
                     foreach(var v in cloud.Vertices) {
                         if(kind == ZoneKind.Skin ? !ZoneDef.Touchable(v.Kind) : v.Kind != kind) continue;
+                        if(lalaSkin && (LalaOff(v.Kind) || v.Area == TouchArea.Hips)) continue;
                         if(sideOfPart >= 0 && !v.PartBone.EndsWith(sideOfPart == 0 ? "_l" : "_r", StringComparison.Ordinal)) continue;
                         var dist = Vector3.DistanceSquared(v.Rest, rest);
                         if(dist < bestDistance) { bestDistance = dist; best = v.Index; }

@@ -22,7 +22,8 @@ public sealed partial class Plugin {
     /// <summary>The hands that hold for this one: yours; in GPose, another actor's kept set (GPose.cs).</summary>
     private HandHold?[]? HandSetOf(nint on, nint me) {
         if(on == me) return hands;
-        if(!Client.IsGPosing) return null;
+        // (GPose's actors - or, out of it, an actor of your own: no game of its own to hold for it)
+        if(!Client.IsGPosing && !LocalOne(on)) return null;
         if(!gposeHands.TryGetValue(on, out var set)) gposeHands[on] = set = new HandHold?[2];
         return set;
     }
@@ -35,22 +36,24 @@ public sealed partial class Plugin {
     private HashSet<nint> fingersInNow = new();
 
     /// <summary>Whether a hand DPS on this one fingers them: no penis on them (read off their skin - PenisMode.cs: no
-    /// penis is a pussy), not the test toy. Null: not known yet (their skin's being read still).</summary>
+    /// penis is a pussy), not a Lalafell, not the test toy. Null: not known yet (their skin's being read still).</summary>
     private unsafe bool? Fingered(nint actor) {
         if(actor == 0 || PropShaftOf(actor) != null) return false;
         if(Pose(actor, out _) == null) return null;
+        if(DrawnLalafell(actor)) return false;
         // (a pair's own, sent)
         if(actor != (SelfActor()?.Address ?? 0) && RemoteFor(actor) is { PenisMode: { } sent }) return sent == PenisNone;
+        if(SaysHasPussy(actor)) return true;   // ("I have a pussy": yours, an actor's - known before the skin's read)
         RequestSkin(actor);
         if(!skins.TryGetValue(actor, out var cloud) || !cloud.Done) return null;
         return PenisModeOf(actor) == PenisNone;
     }
 
     /// <summary>That hand DPS fingers (not strokes): on the butthole - or no penis there.</summary>
-    private bool HandFingers(nint from, nint on, int which) => DpsHand(which) && (DpsAnal(from, on, which) || Fingered(from) == true);
+    private bool HandFingers(nint from, nint on, int which) => DpsHand(which) && (DpsAnal(from, on, which) || dpsFinger.Contains((from, on, which)) || Fingered(from) == true);
 
     /// <summary>For the words only (asked before the models are read): fingered - or, not known yet, a woman.</summary>
-    private bool FingeredInWords(nint actor) => Fingered(actor) ?? (actor != 0 && DrawnFemale(actor));
+    private bool FingeredInWords(nint actor) => Fingered(actor) ?? (actor != 0 && DrawnFemale(actor) && !DrawnLalafell(actor));
 
     /// <summary>Whether a DPS is in her pussy already (then no fingers in it too).</summary>
     private bool PussyTaken(nint actor) => HoleTaken(actor, 0);
@@ -232,7 +235,7 @@ public sealed partial class Plugin {
         var wantedAnal = new HashSet<(nint On, int Side)>();   // (those on the butthole: fingering it, whatever's in front)
         if(me != 0 && config.Enabled && PenisZone >= 0)
             foreach(var (from, on, which, _) in dpsNow) {
-                if(!DpsHand(which) || on == 0 || (on != me && !Client.IsGPosing)) continue;
+                if(!DpsHand(which) || on == 0 || (on != me && !Client.IsGPosing && !LocalOne(on))) continue;
                 if(!wanted.TryGetValue(on, out var both)) wanted[on] = both = new nint[2];
                 both[which == DpsLeftHand ? 0 : 1] = from;
                 if(DpsAnal(from, on, which)) wantedAnal.Add((on, which == DpsLeftHand ? 0 : 1));
@@ -292,9 +295,10 @@ public sealed partial class Plugin {
                         outward = SafeNormal(Vector3.Cross(along, Vector3.Transform(Vector3.UnitX, toy.Turn)), Vector3.UnitZ);
                         size = GripSize;
                     } else if(finger) {
-                        // (no shaft: her pussy - not while a DPS is in it, and one hand in it only:
+                        // (no shaft: her pussy - not with a Lalafell's hand, not while a DPS is in it, and one hand in it only:
                         // the other can be in her butthole meanwhile)
                         var said = LoggingOn && renderFrame % 120 == 0;
+                        if(DrawnLalafell(on)) continue;
                         if(HoleTaken(from, anal ? 1 : 0)) { if(said) Log.Warning($"[hand dps] {NameOf(from)}'s {(anal ? "butthole" : "pussy")} has a DPS in it - the {SideName[side]} hand leaves it"); continue; }
                         if(handDps.TryGetValue((on, 1 - side), out var other) && other.From == from && other.Hold.Finger && other.Hold.FingerWhich == (anal ? 1 : 0)) {
                             if(said) Log.Warning($"[hand dps] {NameOf(on)}'s other hand is in {NameOf(from)} already - the {SideName[side]} hand does nothing");
@@ -336,7 +340,9 @@ public sealed partial class Plugin {
                 // (your own climax, fingering yourself: quicker as it builds, slow after - SoloClimax.cs)
                 // (your hand: as fast as its row in the DPS window has it now - set there by you or the one it's on; DpsRates.cs)
                 var strokeSet = on == me && !Client.IsGPosing ? RateNow(side) : stroke.Speed;
-                var speedNow = Math.Clamp(Math.Clamp(strokeSet, 10f, 240f) * (on == me && from == me ? SoloStrokeSpeed(me) : 1f), 10f, 240f);
+                // (coming on: quicker - past 240 too, if it was at it already)
+                var buildUp = on == me && from == me ? SoloStrokeSpeed(me) : 1f;
+                var speedNow = Math.Clamp(Math.Clamp(strokeSet, 10f, 240f) * buildUp, 10f, 240f * MathF.Max(1f, buildUp));
                 phase += dt * speedNow / 60.0 * Math.PI * 2;
                 if(phase > Math.PI * 2) phase -= Math.PI * 2;
                 handDpsPhase[key] = phase;
@@ -350,7 +356,7 @@ public sealed partial class Plugin {
                 var soloHold = on == me && from == me && going.Hold.Finger && SoloHoldPhase(me, out heldAt);
                 if(soloHold) { phase = heldAt; handDpsPhase[key] = phase; }
                 // (fingering: how deep - 0 just in .. 1 as deep as it goes)
-                var gripWanted = going.Hold.Finger ? FingerStroke(phase) : StrokeGripAt(going.Hold, phase, stroke.Amount, two, side);
+                var gripWanted = going.Hold.Finger ? FingerStroke(phase) : StrokeUnderLips(from, going.Hold, StrokeGripAt(going.Hold, phase, stroke.Amount, two, side));
                 going.Hold.GripT = climaxHold || soloHold ? going.Hold.GripT + (gripWanted - going.Hold.GripT) * MathF.Min(1f, dt * 10f) : gripWanted;
                 going.Hold.StrokeSpeed = speedNow;
                 going.Hold.StrokeAmount = Math.Clamp(stroke.Amount, 0.1f, 1f);
@@ -386,7 +392,7 @@ public sealed partial class Plugin {
                 h.StrokePhase += dt * h.StrokeSpeed / 60.0 * Math.PI * 2 + fix;
                 h.StrokePhase -= Math.Floor(h.StrokePhase / (Math.PI * 2)) * Math.PI * 2;
                 var two = remote.Hands[1 - side] is { Stroking: true, Finger: false, Releasing: false } o && o.Actor == h.Actor;
-                h.GripT = h.Finger ? FingerStroke(h.StrokePhase) : StrokeGripAt(h, h.StrokePhase, h.StrokeAmount, two, side);
+                h.GripT = h.Finger ? FingerStroke(h.StrokePhase) : StrokeUnderLips(h.Actor, h, StrokeGripAt(h, h.StrokePhase, h.StrokeAmount, two, side));
                 h.GripGoal = float.NaN;
             }
         // strokes - each one coming back down to the base end: the giver's moan, their face (whoever's hand it is)
@@ -414,7 +420,7 @@ public sealed partial class Plugin {
             var side = which == DpsLeftHand ? 0 : 1;
             HandHold? hold = null;
             if(on == me) hold = hands[side];
-            else if(Client.IsGPosing && gposeHands.TryGetValue(on, out var gposeSet)) hold = gposeSet[side];
+            else if((Client.IsGPosing || LocalOne(on)) && gposeHands.TryGetValue(on, out var gposeSet)) hold = gposeSet[side];
             else if(RemoteFor(on) is { } remote) {
                 // (that side's hand - both can be on the one: each its own)
                 if(remote.Hands[side] is { Releasing: false } sided && sided.Actor == from && sided.Zone == PenisZone) hold = sided;
@@ -552,6 +558,27 @@ public sealed partial class Plugin {
         DemoStrokeNote(hold);
     }
 
+    /// <summary>A stroke on a shaft that's in someone's mouth too: the hand kept below the lips - its stroke squeezed into
+    /// what's left out of the mouth (all the way in: held at the base).</summary>
+    private float StrokeUnderLips(nint shaftOwner, HandHold hold, float grip) {
+        var length = MathF.Max(hold.ShaftLength, 0.05f);
+        var top = float.NaN;
+        try {
+            foreach(var (f, o, w, _) in dpsNow) {
+                if(f != shaftOwner || w != 2 || o == 0 || OralOnPussy(f, o) || DpsAnal(f, o, 2)) continue;
+                // (how far in it is - the bend's, last frame; not known yet: about half)
+                var inside = mouthStates.TryGetValue(o, out var m) && m.LastIn >= 0 ? m.LastIn : length * 0.5f;
+                var handHalf = Math.Clamp(0.05f / length, 0.06f, 0.3f);
+                top = Math.Clamp((length - inside) / length - handHalf, 0f, 1.08f);
+                break;
+            }
+        } catch(InvalidOperationException) { }   // (the mouths' list changed under us: as it was)
+        if(float.IsNaN(top)) return grip;
+        var lowest = Math.Clamp(0.065f / length, GripMin + 0.03f, 0.6f);
+        if(top <= lowest) return lowest;
+        return lowest + (grip - lowest) * (top - lowest) / (1.08f - lowest);
+    }
+
     /// <summary>Where along the shaft a stroking hand is, that far into its stroke - the same sum on every screen.</summary>
     private static float StrokeGripAt(HandHold hold, double phase, float amount, bool two, int side) {
         // (never down against the body: the hand's middle half a hand and a bit from the base)
@@ -595,10 +622,12 @@ public sealed partial class Plugin {
             var width = MathF.Min(200 * scale, ImGui.CalcItemWidth());   // (no wider than the pane it's in leaves room for the words)
             ImGui.SetNextItemWidth(width);
             changed |= ImGui.SliderFloat("Speed", ref set.Speed, 10f, 240f, "%.0f a minute");
+            changed |= ResetIconOf(set, HandStrokeDefault, "Speed");
             var amount = set.Amount * 100f;
             ImGui.SetNextItemWidth(width);
             if(ImGui.SliderFloat("Amount", ref amount, 10f, 100f, "%.0f%% of it")) { set.Amount = amount / 100f; changed = true; }
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("On a shaft: how much of it the strokes take.\nOn a pussy: from rubbing her (low) to the fingers in (high).");
+            changed |= ResetIconOf(set, HandStrokeDefault, "Amount");
             // (fingering / stroking: each its own dropdown - the one the hand's doing now opened as it starts, and lit)
             var mode = !used[side] ? 0 : fingering[side] ? 1 : 2;
             var turned = mode != 0 && mode != handsModeWas[side];
@@ -613,14 +642,17 @@ public sealed partial class Plugin {
             ImGui.SetNextItemWidth(width);
             if(ImGui.SliderFloat("Left / right##finger", ref fingerLeft, -5f, 5f, "%.1f cm")) { set.FingerLeft = fingerLeft / 100f; changed = true; }
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("Toward her left (+) or her right (-).");
+            changed |= ResetIconOf(set, HandStrokeDefault, "FingerLeft");
             var fingerHigh = set.FingerHigh * 100f;
             ImGui.SetNextItemWidth(width);
             if(ImGui.SliderFloat("Up / down##finger", ref fingerHigh, -5f, 5f, "%.1f cm")) { set.FingerHigh = fingerHigh / 100f; changed = true; }
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("Up her body (+) or down, toward her feet (-).");
+            changed |= ResetIconOf(set, HandStrokeDefault, "FingerHigh");
             var fingerForward = set.FingerForward * 100f;
             ImGui.SetNextItemWidth(width);
             if(ImGui.SliderFloat("Forward / back##finger", ref fingerForward, -5f, 5f, "%.1f cm")) { set.FingerForward = fingerForward / 100f; changed = true; }
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("Toward her front (+) or her back (-).");
+            changed |= ResetIconOf(set, HandStrokeDefault, "FingerForward");
             ImGui.TreePop();
             }
             if(turned) ImGui.SetNextItemOpen(mode == 2);
@@ -631,19 +663,24 @@ public sealed partial class Plugin {
             ImGui.SetNextItemWidth(width);
             changed |= ImGui.Combo("Grip from", ref set.From, HandStrokeFroms, HandStrokeFroms.Length);
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("Stroking only.");
+            changed |= ResetIconOf(set, HandStrokeDefault, "From");
             ImGui.SetNextItemWidth(width);
             changed |= ImGui.Combo("Thumb toward", ref set.Thumb, HandThumbWays, HandThumbWays.Length);
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("Stroking only.");
+            changed |= ResetIconOf(set, HandStrokeDefault, "Thumb");
             var left = set.Left * 100f;
             ImGui.SetNextItemWidth(width);
             if(ImGui.SliderFloat("Left / right", ref left, -10f, 10f, "%.1f cm")) { set.Left = left / 100f; changed = true; }
+            changed |= ResetIconOf(set, HandStrokeDefault, "Left");
             var up = set.Up * 100f;
             ImGui.SetNextItemWidth(width);
             if(ImGui.SliderFloat("Up / down", ref up, -10f, 10f, "%.1f cm")) { set.Up = up / 100f; changed = true; }
+            changed |= ResetIconOf(set, HandStrokeDefault, "Up");
             var thick = set.Thick * 100f;
             ImGui.SetNextItemWidth(width);
             if(ImGui.SliderFloat("Thickness", ref thick, -2f, 4f, "%+.1f cm")) { set.Thick = thick / 100f; changed = true; }
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("Stroking only.");
+            changed |= ResetIconOf(set, HandStrokeDefault, "Thick");
             ImGui.TreePop();
             }
             ImGui.PopID();

@@ -29,15 +29,16 @@ public sealed partial class Plugin {
     internal bool ReceiverClimaxOn => clock.Elapsed.TotalSeconds - receiverClimaxAt < ReceiverBuild + ReceiverPeak + ReceiverAfter;
 
     internal bool ReceiverClimaxStart() {
-        if(SelfActor() is null) return false;
+        if(SelfLalafell || SelfActor() is null) return false;
         receiverClimaxAsked = true;
         receiverStartCount++;
+        FluidsOnClimax(ReceiverBuild);   // (at its peak: squirting, milk - FluidTest.cs)
         return true;
     }
 
     // (your body's climaxes: counted and sent - pairs' plugins show your body coming, as they show a shaft's)
     private int receiverStartCount;
-    private string ReceiverState() => receiverStartCount == 0 ? string.Empty : $",\"rc\":{receiverStartCount}";
+    private string ReceiverState() => receiverStartCount == 0 || SelfLalafell ? string.Empty : $",\"rc\":{receiverStartCount}";
 
     private void ReceiveReceiver(RemotePlayer remote, System.Text.Json.JsonElement d) {
         var count = d.TryGetProperty("rc", out var rc) && rc.ValueKind == System.Text.Json.JsonValueKind.Number && rc.TryGetInt32(out var n) ? n : 0;
@@ -68,7 +69,7 @@ public sealed partial class Plugin {
         ApplySoloBodies(now);
         var t = now - receiverClimaxAt;
         if(t > ReceiverBuild + ReceiverPeak + ReceiverAfter || t < 0) return;
-        if(!config.Enabled || SelfActor() is not { } self) return;
+        if(!config.Enabled || SelfLalafell || SelfActor() is not { } self) return;
         ReceiverBody(self.Address, hands, t, ref receiverWaveNext, true);
     }
 

@@ -66,7 +66,7 @@ public sealed partial class Plugin {
     }
 
     private unsafe void FaceRecordOne(string who, nint actor, double now) {
-        if(faceRecord == null) return;
+        if(faceRecord == null || DrawnLalafell(actor)) return;
         foreach(var d in dpsNow) if(d.From == actor || d.On == actor) return;   // (posed by us)
         var pose = FacePose(actor);
         if(pose == null || pose->Skeleton == null) return;

@@ -28,7 +28,7 @@ public sealed partial class Plugin {
 
     /// <summary>(The bone update) something of the cum landed on someone's skin here: an eye there shut, or squinting.</summary>
     private void CumEyeHit(nint actor, Vector3 at) {
-        if(!config.CumEyeClose || actor == 0) return;
+        if(!config.CumEyeClose || actor == 0 || DrawnLalafell(actor)) return;
         if(!Root(actor, out var rootAt, out var rootTurn, out var rootSize)) return;
         var size = MathF.Max(rootSize.Y, 0.3f);
         var now = clock.Elapsed.TotalSeconds;

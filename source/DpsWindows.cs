@@ -25,7 +25,7 @@ public sealed partial class Plugin {
         }
 
         // (closed - even mid DPS: the align nudge in again; opened again it starts in)
-        public override void OnClose() { plugin.alignDrawerOpen = false; plugin.alignDrawerShown = 0f; }
+        public override void OnClose() { plugin.alignDrawerOpen = false; plugin.alignDrawerShown = 0f; plugin.actorDrawerOpen = false; plugin.actorDrawerShown = 0f; }
 
         public override void Draw() {
             var was = UiZoom;
@@ -43,6 +43,8 @@ public sealed partial class Plugin {
             var fit = MathF.Min(MathF.Ceiling(want + ImGui.GetStyle().WindowPadding.Y), cap);
             if(MathF.Abs(fit - size.Y) > 0.5f) ImGui.SetWindowSize(new Vector2(size.X, fit));
             plugin.DrawAlignDrawer(ImGui.GetWindowPos(), ImGui.GetWindowSize());
+            plugin.DrawActorDrawer(ImGui.GetWindowPos(), ImGui.GetWindowSize());
+            plugin.DrawGposeDrawer(ImGui.GetWindowPos(), ImGui.GetWindowSize());
         }
     }
 
@@ -91,21 +93,24 @@ public sealed partial class Plugin {
                         var percent = (1f - plugin.holeSeeThrough) * 100f;
                         if(ImGui.SliderFloat("##holeseethrough", ref percent, 0f, 85f, "%.0f%%")) plugin.holeSeeThrough = 1f - Math.Clamp(percent, 0f, 85f) / 100f;
                         if(ImGui.IsItemHovered()) ImGui.SetTooltip("Your character drawn see-through to place the spots - on your screen only, while this window's open");
-                        ImGui.SetCursorScreenPos(new Vector2(rowAt.X + full - toySize.X, rowAt.Y));
-                        var toyOn = plugin.dpsPropOn;
-                        if(toyOn ? SettingsWindow.DpsHazardPill("holetoy", toyLabel, toySize) : SettingsWindow.DpsPill("holetoy", toyLabel, toySize, SettingsWindow.DpsPinkLit, true)) plugin.dpsPropOn = !toyOn;
-                        if(ImGui.IsItemHovered()) ImGui.SetTooltip(toyOn ? "Put the test toy away" : "A pink toy of your own, on your screen only, going in and out by itself - you react to it as to a pair's");
+                        if(!SelfLalafell || Client.IsGPosing) {   // (as the presets: no DPS for a Lalafell outside GPose)
+                            ImGui.SetCursorScreenPos(new Vector2(rowAt.X + full - toySize.X, rowAt.Y));
+                            var toyOn = plugin.dpsPropOn;
+                            if(toyOn ? SettingsWindow.DpsHazardPill("holetoy", toyLabel, toySize) : SettingsWindow.DpsPill("holetoy", toyLabel, toySize, SettingsWindow.DpsPinkLit, true)) plugin.dpsPropOn = !toyOn;
+                            if(ImGui.IsItemHovered()) ImGui.SetTooltip(toyOn ? "Put the test toy away" : "A pink toy of your own, on your screen only, going in and out by itself - you react to it as to a pair's");
+                        }
                         ImGui.SetCursorScreenPos(new Vector2(rowAt.X, rowAt.Y + pillHeight + ImGui.GetStyle().ItemSpacing.Y));
                     }
                     plugin.HoleSeeThroughApply();
+                    plugin.FollowGposeTarget();   // (GPose: another actor targeted - its settings shown)
                     plugin.DrawGposeProfilePicker(global);
                     // (the test toy out: its settings the same dropdown as the DPS window's - the same settings, both at once)
-                    if(plugin.dpsPropOn && SettingsWindow.DpsHazardHeader("Test Toy###holetoysettings")) {
+                    if(plugin.dpsPropOn && (!SelfLalafell || Client.IsGPosing) && SettingsWindow.DpsHazardHeader("Test Toy###holetoysettings")) {
                         ImGui.Indent();
                         if(plugin.optionsWindow.DpsToySettings(plugin.config)) plugin.Save();   // (as the DPS window: yours)
                         ImGui.Unindent();
                     }
-                    plugin.HolePresetsBar(global); ImGui.Spacing();
+                    if(!SelfLalafell || Client.IsGPosing) { plugin.HolePresetsBar(global); ImGui.Spacing(); }
                     if(plugin.DrawDpsSettingsFor(c => plugin.optionsWindow.DpsConfig(c))) plugin.Save();
                     want = ImGui.GetCursorPosY();
                 }
@@ -128,7 +133,7 @@ public sealed partial class Plugin {
     /// <summary>(Configure Holes, every frame it's drawn) the one whose spots these are faded as the slider says - whoever
     /// was before, solid again.</summary>
     internal unsafe void HoleSeeThroughApply() {
-        var who = Client.IsGPosing && gposeEditing != 0 ? gposeEditing : SelfActor()?.Address ?? 0;
+        var who = SceneMode && gposeEditing != 0 ? gposeEditing : SelfActor()?.Address ?? 0;
         if(holeSeeThroughOn != 0 && holeSeeThroughOn != who) HoleSeeThroughOff();
         if(who == 0 || !ObjectAlive(who)) return;
         if(holeSeeThrough >= 0.999f) { if(holeSeeThroughOn == who) HoleSeeThroughOff(); return; }
@@ -152,7 +157,10 @@ public sealed partial class Plugin {
     /// it out - your nudge on the line-up's offset, moved and turned. Out by itself when a line-up's done; in again by the
     /// arrow. Drawn in the theme's own colours, as small as what's in it.</summary>
     internal void DrawAlignDrawer(Vector2 windowAt, Vector2 windowSize) {
+        // (GPose: none - actors are placed there with a posing tool)
         if(Client.IsGPosing) { alignDrawerShown = 0f; return; }
+        var posing = false;
+        var subject = posing ? SceneNudgeFor() : 0;
         var scale = Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
         var style = ImGui.GetStyle();
         var dt = Math.Clamp(ImGui.GetIO().DeltaTime, 0f, 0.1f);
@@ -197,14 +205,16 @@ public sealed partial class Plugin {
             if(style.WindowBorderSize > 0) draw.AddRect(panelAt, panelEnd, ImGui.GetColorU32(ImGuiCol.Border), rounding, outerCorners, style.WindowBorderSize);
             // (its content slides with it: out from under the DPS window)
             var x = right ? tab + pad - panel * (1f - t) : pad - panel * (1f - t);
-            var ready = AlignNudgeReady;
+            var ready = posing ? subject != 0 : AlignNudgeReady;
+            var place = posing ? ScenePlaceOf(subject, false) : null;
             ImGui.SetCursorPos(new Vector2(x, pad));
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted("Align nudge");
-            if(ImGui.IsItemHovered()) ImGui.SetTooltip(ready ? "Moves and turns you a little - on top of where auto align put you, if it did." : "For while you're in a DPS.");
+            if(ImGui.IsItemHovered()) ImGui.SetTooltip(posing ? "Moves and turns the actor whose settings are shown (none picked: you) - on top of where auto align put it, if it did."
+                : ready ? "Moves and turns you a little - on top of where auto align put you, if it did." : "For while you're in a DPS.");
             var changed = false;
-            var by = alignNudge;
-            var turn = alignNudgeTurn;
+            var by = posing ? place?.Nudge ?? Vector3.Zero : alignNudge;
+            var turn = posing ? place?.NudgeTurn ?? 0f : alignNudgeTurn;
             ImGui.BeginDisabled(!ready);
             var resetWidth = ImGui.CalcTextSize("Reset").X + style.FramePadding.X * 2;
             ImGui.SameLine(x + panel - pad * 2 - resetWidth);
@@ -222,7 +232,9 @@ public sealed partial class Plugin {
             Row("Turn", "alignturn", ref turn, 0.1f, "%.1f deg");
             turn = WrapDegrees(turn);
             ImGui.EndDisabled();
-            if(changed && ready) {
+            if(changed && ready && posing) {
+                if(ScenePlaceOf(subject, true) is { } moved) { moved.Nudge = by; moved.NudgeTurn = turn; ScenePlaceApply(subject, moved); }
+            } else if(changed && ready) {
                 alignNudge = by;
                 alignNudgeTurn = turn;
                 AlignNudgeApply();
