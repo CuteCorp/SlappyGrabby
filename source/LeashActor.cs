@@ -23,7 +23,7 @@ public sealed partial class Plugin {
         public uint Territory;
         public DateTime WantedAt;
         public DateTime DrawnAt;
-        public int Retries, LookTries, FileTries;
+        public int Retries, LookTries, FileTries, AssignTries;
         public bool FileChecked, Worked;
         public DateTime VerifiedAt;   // (a cum stand-in's model looked at again - every quarter second)
         public bool ModelOk;          // (...and it was its own)
@@ -68,7 +68,19 @@ public sealed partial class Plugin {
     /// <summary>The type part of a look's key ("leather/gold|5a1020" - no type: the chain).</summary>
     internal static string TypePart(string key) => key.IndexOf('/') is var slash and >= 0 ? key[..slash] : LeashTypeChain;
     private readonly Dictionary<string, Guid> leashSkinCollections = new();
-    private readonly HashSet<string> leashSkinsFailed = new();
+    // (a look whose collection couldn't be made: when - tried again a minute on. It was for the whole session: one failure
+    // at login, Penumbra not up yet, and that look's liquid never showed again until a reload)
+    private readonly Dictionary<string, DateTime> leashSkinsFailed = new();
+    private const double LeashSkinRetrySeconds = 60;
+
+    private bool LeashSkinFailed(string skin) {
+        if(!leashSkinsFailed.TryGetValue(skin, out var at)) return false;
+        if((DateTime.UtcNow - at).TotalSeconds < LeashSkinRetrySeconds) return true;
+        leashSkinsFailed.Remove(skin);
+        return false;
+    }
+
+    private void LeashSkinFails(string skin) => leashSkinsFailed[skin] = DateTime.UtcNow;
 
     // A leash's look is a key: its type (left out: the chain), its skin, its handle's colour (left out: the skin's own) -
     // "gold", "gold|5a1020", "leather/gold|5a1020" (sRGB hex)
@@ -135,7 +147,15 @@ public sealed partial class Plugin {
                 stream.CopyTo(output);
             }
             paths[LeashModelPath] = file;
-            if(CumType(type)) { paths[DripNormalPath] = WriteDripNormal(); paths[CumIdPath] = WriteCumId(); }
+            if(type == DroolType) {
+                foreach(var map in DroolMaps) {
+                    var texture = Path.Combine(Interface.GetPluginConfigDirectory(), "leash", map);
+                    using var data = typeof(Plugin).Assembly.GetManifestResourceStream($"GrabbySlappy.Leash.{map}")
+                        ?? throw new FileNotFoundException($"{map} missing from the plugin");
+                    using(var output = File.Create(texture)) data.CopyTo(output);
+                    paths[DroolTexturePath + map] = texture;
+                }
+            } else if(CumType(type)) { paths[DripNormalPath] = WriteDripNormal(); paths[CumIdPath] = WriteCumId(); }
             // (the cum model - blobs and strands in one: on the cum skeleton, the leash's own with many more bones,
             // j_leash_00..247; only its look's collection gets it, the leash keeps its 16)
             if(CumBigType(type)) paths[LeashSkeletonPath] = WriteCumSkeleton();
@@ -180,6 +200,11 @@ public sealed partial class Plugin {
     private readonly object leashActorsLock = new();
     private Guid leashCollection = Guid.Empty;
     private bool leashFilesReady, leashModAll;
+    // (the files on every Wind-Up Leviathan: only for a while, then each stand-in its own again. It was for the whole
+    // session - one slow draw in a busy place, and nobody's cum, milk, squirt, drool, phone or toy showed again until a
+    // reload: those can't have files of their own while every Leviathan has the leash's)
+    private DateTime leashModAllUntil;
+    private int leashModAllTimes;
     // the plugin's own leash didn't work: the mod's minion instead - for a while, then it's tried again (it was for the
     // whole session: one slow draw, or Penumbra not up yet at login, and nobody's leash showed again until a reload)
     private DateTime leashFailedUntil;
@@ -295,7 +320,7 @@ public sealed partial class Plugin {
 
     /// <summary>A stand-in that's a prop of yours, not a leash on someone (the phone, the test toy, the drips): its "leashed" half
     /// a number of its own, not a character.</summary>
-    private static bool PropStandInSlot(nint leashed) => leashed == PhoneSlot || leashed == DpsPropSlot || leashed == DripSlot || leashed == PullRopeSlot || leashed == SquirtSlot || leashed == MilkSlot || OtherLiveSlot(leashed) || Array.IndexOf(CumShotSlots, leashed) >= 0 || Array.IndexOf(CumStrandSlots, leashed) >= 0 || KeptSlot(leashed);
+    private static bool PropStandInSlot(nint leashed) => leashed == PhoneSlot || RemoteToySlot(leashed) || leashed == DpsPropSlot || leashed == DripSlot || leashed == PullRopeSlot || leashed == SquirtSlot || leashed == MilkSlot || leashed == DroolSlot || OtherLiveSlot(leashed) || Array.IndexOf(CumShotSlots, leashed) >= 0 || Array.IndexOf(CumStrandSlots, leashed) >= 0 || KeptSlot(leashed);
 
     /// <summary>Every frame (UI): leashes made for those who need one, and taken away when they don't any more.</summary>
     private unsafe void UpdateLeashActors() {
@@ -306,11 +331,12 @@ public sealed partial class Plugin {
         var territory = Client.TerritoryType;
         var com = ClientObjectManager.Instance();
         if(com == null) return;
+        LeashModAllExpire();
         foreach(var key in wanted) {
             var skin = skins[key];
             var isPhone = PropStandInSlot(key.Leashed);
-            if(isPhone && (leashSkinsFailed.Contains(skin) || leashModAll)) continue;   // (a phone's its own look, or none)
-            if(leashSkinsFailed.Contains(skin)) skin = LeashSkinClassic;
+            if(isPhone && (LeashSkinFailed(skin) || leashModAll)) continue;   // (a phone's its own look, or none)
+            if(LeashSkinFailed(skin)) skin = LeashSkinClassic;
             // (its skin changed: a new one in the new skin - this one's taken away)
             if(leashActors.TryGetValue(key, out var have) && have.Skin != skin && !leashModAll) { RemoveLeashActor(key, have); have = null; }
             if(have != null) { have.WantedAt = now; continue; }
@@ -345,6 +371,9 @@ public sealed partial class Plugin {
                     var collection = leashSkinCollections.TryGetValue(a.Skin, out var skinned) ? skinned : leashCollection;
                     var result = PenumbraFunc<Guid, int, bool, int>("Penumbra.AssignTemporaryCollection.V5", collection, obj->ObjectIndex, true);
                     Log.Warning($"[leash] object {obj->ObjectIndex}: Penumbra collection assigned ({result})");
+                    // (not taken: asked again the next frames - a stand-in only just made isn't always one Penumbra can
+                    // place yet - and only after that every Leviathan gets the files, for a while)
+                    if(result is not 0 && ++a.AssignTries < 3) continue;
                     if(result is not 0) LeashFilesForAll();
                 }
                 a.Stage = 1;
@@ -384,7 +413,10 @@ public sealed partial class Plugin {
                 // (a cum stand-in judged whatever the file came from: one drawn with the leash chain from an installed
                 // leash mod - not Penumbra's temporary file - was taken as fine, and its bones drew long chain lines)
                 var strict = CumType(TypePart(a.Skin)) && fileName.StartsWith("m8146b0001", StringComparison.OrdinalIgnoreCase);
-                if((!strict && !file.Contains('|')) || string.Equals(fileName, expected, StringComparison.OrdinalIgnoreCase) ||
+                // (and one from our own leash folder - the plugin's temporary mod, no '|' in its path: several made at once got each
+                // other's files, a whole leash drawn where a toy or the phone should be - toy remote)
+                var ownFile = file.Contains('|') || name.Contains(Path.Combine(Interface.GetPluginConfigDirectory(), "leash") + '\\', StringComparison.OrdinalIgnoreCase);
+                if((!strict && !ownFile) || string.Equals(fileName, expected, StringComparison.OrdinalIgnoreCase) ||
                    !fileName.StartsWith("m8146b0001", StringComparison.OrdinalIgnoreCase)) {
                     a.FileChecked = true;   // (right - or not one of ours to judge: left be)
                 } else if((now - leashLastFirstDraw).TotalSeconds < 0.25) {
@@ -406,7 +438,11 @@ public sealed partial class Plugin {
                     continue;
                 }
             }
-            if(a.Stage == 2 && !a.Worked && HasLeashBones(a.Address)) { a.Worked = true; leashFails = 0; }   // (working: a later failure waits the least)
+            if(a.Stage == 2 && !a.Worked && HasLeashBones(a.Address)) {   // (working: a later failure waits the least)
+                a.Worked = true;
+                leashFails = 0;
+                if(!leashModAll) leashModAllTimes = 0;
+            }
             // drawn, but not as the leash (Penumbra didn't give this one object the files): every Wind-Up Leviathan
             // gets them then, and it's drawn again; still not - the real minion with the mod instead
             if(a.Stage == 2 && !config.LeashVanillaTest && (now - a.DrawnAt).TotalSeconds > 2.5 && !HasLeashBones(a.Address)) {
@@ -428,6 +464,7 @@ public sealed partial class Plugin {
 
     private unsafe void MakeLeashActor((nint Holder, nint Leashed) key, DateTime now, uint territory, string skin) {
         var holder = key.Holder;
+        if(Objects.LocalPlayer is not { } you) return;   // (set up from you, below - logging out: no leash made)
         var com = ClientObjectManager.Instance();
         var index = com->CreateBattleCharacter();
         if(index == 0xFFFFFFFF) { Log.Warning("[leash] no free object slot for a leash"); return; }
@@ -436,7 +473,7 @@ public sealed partial class Plugin {
         if(made == null) { DeleteCloneIndex((ushort)index); return; }
         // (set up from you - not an NPC nearby: a copy of an NPC kept being that NPC to the game - its chat bubbles
         // came up over the leash. Penumbra's link to you is undone below, and the leash's own files go on it)
-        var source = (CharacterStruct*)Objects.LocalPlayer!.Address;
+        var source = (CharacterStruct*)you.Address;
         made->CharacterSetup.CopyFromCharacter(source, CharacterSetupContainer.CopyFlags.Position);
         // (your effects and statuses aren't the leash's: emptied, nothing of yours kept)
         ForgetCopiedEffects((CharacterStruct*)made);
@@ -462,9 +499,11 @@ public sealed partial class Plugin {
         foreach(var (key, a) in leashActors.ToList()) RemoveLeashActor(key, a);
         try {
             if(leashCollection != Guid.Empty) PenumbraFunc<Guid, int>("Penumbra.DeleteTemporaryCollection.V5", leashCollection);
-            foreach(var collection in leashSkinCollections.Values) PenumbraFunc<Guid, int>("Penumbra.DeleteTemporaryCollection.V5", collection);
+            foreach(var collection in leashSkinCollections.Values)   // (the classic skin's is leashCollection itself: gone already)
+                if(collection != leashCollection) PenumbraFunc<Guid, int>("Penumbra.DeleteTemporaryCollection.V5", collection);
             if(leashModAll) PenumbraFunc<string, int, int>("Penumbra.RemoveTemporaryModAll.V5", LeashModTag, 99);
         } catch(Exception) { }
+        leashModAll = false;
         leashCollection = Guid.Empty;
         leashSkinCollections.Clear();
         leashFilesReady = false;
@@ -475,21 +514,29 @@ public sealed partial class Plugin {
         if(skin == LeashSkinClassic) { leashSkinCollections[skin] = leashCollection; return true; }
         if(leashSkinCollections.Count > 40) return false;   // (a lot of colours made already: the plain skin instead)
         if(leashSkinCollections.ContainsKey(skin)) return true;
-        if(leashSkinsFailed.Contains(skin)) return false;
+        if(LeashSkinFailed(skin)) return false;
+        var collection = Guid.Empty;
         try {
             var paths = PathsFor(skin);   // (the material made by the plugin: LeashSkins.cs)
-            var (made, collection) = PenumbraFunc<string, string, (int, Guid)>("Penumbra.CreateTemporaryCollection.V6", "GrabbySlappy", $"Slappy Leash ({skin})");
-            if(made != 0 || collection == Guid.Empty) { leashSkinsFailed.Add(skin); return false; }
+            (var made, collection) = PenumbraFunc<string, string, (int, Guid)>("Penumbra.CreateTemporaryCollection.V6", "GrabbySlappy", $"Slappy Leash ({skin})");
+            if(made != 0 || collection == Guid.Empty) { LeashSkinFails(skin); return false; }
             var added = PenumbraFunc<string, Guid, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryMod.V5", LeashModTag, collection, paths, string.Empty, 99);
-            if(added != 0) { leashSkinsFailed.Add(skin); return false; }
+            if(added != 0) { LeashSkinFails(skin); DropLeashCollection(collection); return false; }
             leashSkinCollections[skin] = collection;
             Log.Warning($"[leash] skin {skin}: Penumbra collection {collection}");
             return true;
         } catch(Exception ex) {
             Log.Warning($"[leash] skin {skin} couldn't be made ({ex.Message})");
-            leashSkinsFailed.Add(skin);
+            LeashSkinFails(skin);
+            DropLeashCollection(collection);
             return false;
         }
+    }
+
+    /// <summary>A collection made for nothing (its files didn't go on): taken away again, not left in Penumbra.</summary>
+    private void DropLeashCollection(Guid collection) {
+        if(collection == Guid.Empty) return;
+        try { PenumbraFunc<Guid, int>("Penumbra.DeleteTemporaryCollection.V5", collection); } catch(Exception) { }
     }
 
     /// <summary>What a copy took over from whoever it was copied from - their statuses, their visual effects (the
@@ -609,13 +656,26 @@ public sealed partial class Plugin {
 
     private Dictionary<string, string> leashPaths = new();
 
+    /// <summary>(Every frame, before the stand-ins) the files on every Wind-Up Leviathan taken off again once their time's
+    /// up: the stand-ins made again, each with its own files.</summary>
+    private void LeashModAllExpire() {
+        if(!leashModAll || DateTime.UtcNow < leashModAllUntil) return;
+        try { PenumbraFunc<string, int, int>("Penumbra.RemoveTemporaryModAll.V5", LeashModTag, 99); } catch(Exception) { }
+        leashModAll = false;
+        if(leashCollection == Guid.Empty) leashFilesReady = false;   // (no collection of its own was made then: tried again)
+        foreach(var (key, a) in leashActors.ToList()) RemoveLeashActor(key, a);
+        Log.Warning("[leash] files off every Wind-Up Leviathan again - each stand-in its own");
+    }
+
     /// <summary>(The per-object collection refused:) the files for every Wind-Up Leviathan on your screen.</summary>
     private bool LeashFilesForAll() {
         if(leashModAll) return true;
         try {
             var result = PenumbraFunc<string, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryModAll.V5", LeashModTag, leashPaths, string.Empty, 99);
             leashModAll = result == 0;
-            Log.Warning($"[leash] files for every Wind-Up Leviathan ({result})");
+            var wait = Math.Min(30 << Math.Min(leashModAllTimes, 3), 240);
+            if(leashModAll) { leashModAllTimes++; leashModAllUntil = DateTime.UtcNow.AddSeconds(wait); }
+            Log.Warning($"[leash] files for every Wind-Up Leviathan ({result}) - for {wait}s");
             return leashModAll;
         } catch(Exception) { LeashOwnFailed = true; return false; }
     }

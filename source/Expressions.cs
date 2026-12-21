@@ -94,9 +94,9 @@ public sealed partial class Plugin {
     private void ReceiveFace(RemotePlayer remote, System.Text.Json.JsonElement d) {
         remote.Face = 0;
         if(!d.TryGetProperty("fx", out var a) || a.ValueKind != System.Text.Json.JsonValueKind.Array || a.GetArrayLength() < 2) return;
-        if(!a[0].TryGetInt32(out var id) || id <= 0 || id > ushort.MaxValue || !IsFace((ushort)id)) return;   // (only a face pose - nothing else played on them)
+        if(!a[0].NumInt32(out var id) || id <= 0 || id > ushort.MaxValue || !IsFace((ushort)id)) return;   // (only a face pose - nothing else played on them)
         remote.Face = (ushort)id;
-        remote.FacePlays = a[1].TryGetInt32(out var plays) ? plays : 0;
+        remote.FacePlays = a[1].NumInt32(out var plays) ? plays : 0;
     }
 
     /// <summary>Every frame (the game's thread): the face poses held - yours and pairs'. Played again if the face was
@@ -185,22 +185,22 @@ public sealed partial class Plugin {
             var small = new Vector2(h * 1.4f, h);
             var gap = ImGui.GetStyle().ItemSpacing.X;
             if(ImGui.Button("<##expback", small)) StepFace(-1);
-            if(ImGui.IsItemHovered()) ImGui.SetTooltip("The face before.");
+            if(ImGui.IsItemHovered()) PluginTip.Text("The face before.");
             ImGui.SameLine();
             var middle = ImGui.GetContentRegionAvail().X - small.X * 2 - gap * 2;
             var held = myFace != 0 && faceIndex != null && faceIndex.TryGetValue(myFace, out var at) ? $"{list[at].Name}  ({at + 1}/{list.Count})" : $"Faces ({list.Count})";
             if(ImGui.Button(held + "##expnow", new Vector2(middle, h))) {
                 if(myFace == 0) StepFace(faceAt < 0 ? 1 : 0); else myFacePlays++;
             }
-            if(ImGui.IsItemHovered()) ImGui.SetTooltip(myFace == 0 ? "Your face poses - click to start." : "Held while chosen. Click: again from the start.");
+            if(ImGui.IsItemHovered()) PluginTip.Show("Face poses", myFace == 0 ? null : "Held while selected.", (myFace == 0 ? "Start" : "Restart", "LMB"));
             ImGui.SameLine();
             if(ImGui.Button(">##expnext", small)) StepFace(1);
-            if(ImGui.IsItemHovered()) ImGui.SetTooltip("The next face.");
+            if(ImGui.IsItemHovered()) PluginTip.Text("The next face.");
             ImGui.SameLine();
             ImGui.BeginDisabled(myFace == 0);
             if(ImGui.Button("x##expoff", small)) StopFace();
             ImGui.EndDisabled();
-            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip("Let go - your own face back.");
+            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) PluginTip.Text("Let go - your own face back.");
         }
         ImGui.End();
         ImGui.PopStyleVar(3);
