@@ -18,6 +18,7 @@ namespace GrabbySlappy;
 [Serializable]
 /// <summary>Your choices for one auto pair (by their character - kept for next time you meet).</summary>
 public sealed class AutoPairPref {
+    public Settings.EmotePolicy? PairEmotes;
     public string Ident = string.Empty;  // their character's hash
     public string Name = string.Empty;   // (as last seen - for the list)
     public bool Paused;                  // not auto-paired with them
@@ -45,6 +46,7 @@ public sealed class CodePin {
 }
 
 public sealed class SyncPair {
+    public Settings.EmotePolicy? PairEmotes;
     public string Uid = string.Empty;
     public string Note = string.Empty;
     public bool HandsOk;                 // whitelisted for walking hand in hand (your yes - they still give theirs)
@@ -513,11 +515,11 @@ public sealed partial class Plugin {
     /// <summary>(Dev window:) how walking with pairs works - toggles, sliders, the server.</summary>
     private bool DrawSyncDevSettings() {
         var changed = false;
-        if(ImGui.Checkbox("Follow a pair who leads me by the hand", ref config.FollowWhenLed)) changed = true;
+        if(UiToggle("Follow a pair who leads me by the hand", ref config.FollowWhenLed)) changed = true;
         if(ImGui.IsItemHovered()) PluginTip.Text("When a pair holding your hand walks off, your game follows them (/follow).");
-        if(ImGui.Checkbox("Walk with a pair who leads me by the hand (instead of /follow)", ref config.WalkWithPair)) changed = true;
+        if(UiToggle("Walk with a pair who leads me by the hand (instead of /follow)", ref config.WalkWithPair)) changed = true;
         if(ImGui.IsItemHovered()) PluginTip.Text("A pair leading you by the hand: your character walks beside them, through the game's own movement input.");
-        if(ImGui.Checkbox("Slow-walk while holding hands", ref config.WalkWhenHolding)) changed = true;
+        if(UiToggle("Slow-walk while holding hands", ref config.WalkWhenHolding)) changed = true;
         if(ImGui.IsItemHovered()) PluginTip.Text("Holding someone's hand: your walk toggle goes on (back as it was once you let go).");
         var width = 200 * UiScale;
         var trail = config.LeadTrail * 100f;
@@ -535,11 +537,11 @@ public sealed partial class Plugin {
         ImGui.SetNextItemWidth(width);
         if(ImGui.SliderFloat("Drag", ref drag, 0f, 100f, "%.0f%%")) { config.LeadDrag = drag / 100f; changed = true; }
         if(ImGui.IsItemHovered()) PluginTip.Text("How sluggishly they take your steps.");
-        if(ImGui.Checkbox("Pairs walking with me: their real character (held and placed - no copy)", ref config.RealPairs)) changed = true;
+        if(UiToggle("Pairs walking with me: their real character (held and placed - no copy)", ref config.RealPairs)) changed = true;
         ImGui.BeginDisabled(config.RealPairs);
-        if(ImGui.Checkbox("Show a pair I lead as a copy (smooth)", ref config.PairCopies)) changed = true;
+        if(UiToggle("Show a pair I lead as a copy (smooth)", ref config.PairCopies)) changed = true;
         ImGui.EndDisabled();
-        if(ImGui.Checkbox("Keep facing while walking (strafe / backpedal)", ref config.MatchFacing)) changed = true;
+        if(UiToggle("Keep facing while walking (strafe / backpedal)", ref config.MatchFacing)) changed = true;
         ImGui.Spacing();
         ImGui.TextDisabled("Server");
         ImGui.SetNextItemWidth(-1);
@@ -589,14 +591,58 @@ public sealed partial class Plugin {
     }
 
     private float pairContentHeight;
+    private readonly PairListSizing pairSizing = new();
+
+    private sealed class PairListSizing {
+        private float height, minimum, maximum = float.MaxValue;
+        private float windowHeight, requested;
+        private bool dirty;
+
+        internal bool BeginFrame(float actual, bool dragging) {
+            // Only a change to the window itself is a resize. Folding a card, zooming
+            // or reordering sections changes the measured content later in the frame.
+            requested = dragging && height > 0 && MathF.Abs(actual - windowHeight) >= 1
+                ? MathF.Max(1, height + actual - windowHeight) : 0;
+            height = 0;
+            // Persist only after the mouse is released, never on every resize frame.
+            if(!dirty || dragging) return false;
+            dirty = false;
+            return true;
+        }
+
+        internal float Viewport(Settings settings, float row, float content) {
+            minimum = MathF.Ceiling(3 * row);
+            if(requested > 0) {
+                settings.PairListRows = MathF.Max(minimum, requested) / row;
+                dirty = true;
+            }
+            var preferred = settings.PairListRows > 0 && float.IsFinite(settings.PairListRows)
+                ? settings.PairListRows * row
+                : content > 0 ? MathF.Min(content,10 * row) : 10 * row;
+            height = Math.Clamp(MathF.Round(preferred),minimum,MathF.Max(minimum,maximum));
+            return height;
+        }
+
+        internal (float Min, float Max) Measure(float total, float screen) {
+            windowHeight = MathF.Round(MathF.Min(total,screen));
+            if(height == 0) {
+                maximum = float.MaxValue;
+                return (windowHeight,windowHeight);
+            }
+            var fixedHeight = total - height;
+            maximum = MathF.Floor(screen - fixedHeight);
+            return (MathF.Min(screen,MathF.Round(fixedHeight + minimum)),screen);
+        }
+
+    }
 
     private bool DrawPairViewport(bool searchChanged) {
         // Keep the search field outside the one scrollable area shared by all groups.
         var style = ImGui.GetStyle();
-        var limit = 10 * (ImGui.GetFrameHeight() + 2 * style.CellPadding.Y);
-        var height = pairContentHeight > 0 ? MathF.Min(pairContentHeight, limit) : limit;
+        var row = ImGui.GetFrameHeight() + 2 * style.CellPadding.Y;
+        var height = pairSizing.Viewport(config,row,pairContentHeight);
         // (all of it fits: nothing to scroll - else the wheel nudged the first group up under the search field)
-        var fits = pairContentHeight > 0 && pairContentHeight <= limit;
+        var fits = pairContentHeight > 0 && pairContentHeight <= height;
         var flags = ImGui.GetIO().KeyCtrl || fits ? ImGuiWindowFlags.NoScrollWithMouse : ImGuiWindowFlags.None;
         if(fits) flags |= ImGuiWindowFlags.NoScrollbar;
         ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, style.ScrollbarSize * 0.75f);
@@ -703,44 +749,51 @@ public sealed partial class Plugin {
         else if(hovered) PluginTip.Action("Copy sync code");
     }
 
+    private bool DirectPairControls(SyncPair pair, ref SyncPair? remove) {
+        var changed = false;
+        ImGui.TableNextColumn();
+        PairStatus(pair.Paused, DirectOnline(pair));
+        var muted = PairIndicators(pair.Uid, pair, ref changed);
+        ImGui.TableNextColumn();
+        changed |= PairSettingsMenu(pair.Uid, pair, out var unpair);
+        if(unpair) remove = pair;
+        changed |= PairSpeaker(pair.Uid, muted);
+        ImGui.SameLine();
+        if(PairPauseButton(pair.Paused)) {
+            SetDirectPaused(pair, !pair.Paused);
+            changed = true;
+        }
+        if(ImGui.IsItemHovered()) PluginTip.Show(null, "Pausing stops sync in both directions and keeps the pair.", (pair.Paused ? "Resume" : "Pause", "LMB"));
+        return changed;
+    }
+
+    private void RemoveDirectPair(SyncPair pair) {
+        AudioPrefs.Set(pair.Uid, null);
+        StopPairAudio(pair.Uid);
+        config.SyncPairs.Remove(pair);
+        autoPairUids.Remove(pair.Uid);
+        ForgetPeer(pair.Uid);
+        SendPairs();
+    }
+
     private bool DirectPairsTable(List<SyncPair> pairs) {
         var width = ImGui.GetContentRegionAvail().X;
         var changed = false;
         var labelX = ImGui.GetCursorScreenPos().X + PairLabelInset;
         if(!BeginPairsTable("##pairs", true)) return false;
-            SyncPair? remove = null;
-            foreach(var pair in pairs) {
-                ImGui.PushID(pair.Uid);
-                BeginPairRow(width);
-                changed |= DirectPairName(pair, labelX);
-                ImGui.TableNextColumn();
-                PairCode(pair.Uid);
-                ImGui.TableNextColumn();
-                PairStatus(pair.Paused, DirectOnline(pair));
-                var muted = PairIndicators(pair.Uid, pair, ref changed);
-                ImGui.TableNextColumn();
-                changed |= PairSettingsMenu(pair.Uid, pair, out var unpair);
-                if(unpair) remove = pair;
-                changed |= PairSpeaker(pair.Uid, muted);
-                ImGui.SameLine();
-                if(PairPauseButton(pair.Paused)) {
-                    SetDirectPaused(pair, !pair.Paused);
-                    changed = true;
-                }
-                if(ImGui.IsItemHovered()) PluginTip.Show(null, "Pausing stops sync in both directions and keeps the pair.", (pair.Paused ? "Resume" : "Pause", "LMB"));
-                ImGui.PopID();
-            }
-            ImGui.EndTable();
-            if(remove != null) {
-                AudioPrefs.Set(remove.Uid, null);
-                StopPairAudio(remove.Uid);
-                config.SyncPairs.Remove(remove);
-                autoPairUids.Remove(remove.Uid);
-                ForgetPeer(remove.Uid);
-                changed = true;
-                SendPairs();
-            }
-        return changed;
+        SyncPair? remove = null;
+        foreach(var pair in pairs) {
+            ImGui.PushID(pair.Uid);
+            BeginPairRow(width);
+            changed |= DirectPairName(pair, labelX);
+            ImGui.TableNextColumn();
+            PairCode(pair.Uid);
+            changed |= DirectPairControls(pair, ref remove);
+            ImGui.PopID();
+        }
+        ImGui.EndTable();
+        if(remove != null) RemoveDirectPair(remove);
+        return changed || remove != null;
     }
 
     // ------------------------------------------------------------------ the connection (its own thread)
