@@ -80,6 +80,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          submodules: true   # (Aftertouch, which the plugin draws with)
 
       - uses: actions/setup-dotnet@v5
         with:
