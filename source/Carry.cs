@@ -115,6 +115,7 @@ public sealed partial class Plugin {
                 var best = float.MaxValue;
                 SkinVertex? found = null;
                 foreach(var v in cloud.Vertices) {
+                    if(v.ArmEnd) continue;
                     var far = Vector3.DistanceSquared(v.Rest, want);
                     if(far < best) { best = far; found = v; }
                 }
@@ -1234,6 +1235,7 @@ public sealed partial class Plugin {
         foreach(var c in pairs) {
             try {
                 if(c.Weight <= 0.001f || c.Kind < 0 || c.Kind >= CarryData.Poses.Length || c.Carrier == c.Carried) continue;
+                if(!ObjectAlive(c.Carrier) || !ObjectAlive(c.Carried)) continue;   // (the list's the last frame's: gone since)
                 if(!Root(c.Carrier, out var kAt, out var kTurn, out var kScale) || !Root(c.Carried, out var cAt, out var cTurn, out var cScale)) continue;
                 if(Vector3.Distance(kAt, cAt) > 15f) continue;   // (never drawn stretched far off their own spot)
                 if(BothUnseen(c.Carrier, c.Carried)) continue;   // (both far off or off the screen: not posed)
@@ -1511,7 +1513,7 @@ public sealed partial class Plugin {
             var first = carryAfterKissSeen.Add(c.Carrier);   // (carrying more than one: the hands are the first one's)
             if(!moved.Contains(c.Carrier) && !moved.Contains(c.Carried)) continue;
             var fit = c.Fit != null && c.Fit.Kind == c.Kind && CarryData.ByGrab[c.Kind] ? c.Fit : null;
-            if(fit == null) continue;
+            if(fit == null || !ObjectAlive(c.Carrier) || !ObjectAlive(c.Carried)) continue;
             if(!Root(c.Carrier, out var kAt, out var kTurn, out var kScale) || !Root(c.Carried, out var cAt, out var cTurn, out var cScale)) continue;
             var kPose = Pose(c.Carrier, out _);
             var dPose = Pose(c.Carried, out _);
@@ -1980,9 +1982,12 @@ public sealed partial class Plugin {
             var bone = BoneAt(pose, index, hkaPose.PropagateOrNot.DontPropagate);
             if(bone == null) continue;
             // (what the game had: on a second pose in one frame, the first one's - not that first pose)
-            var basis = (again || (s.Kept != null && index < s.Kept.Length && s.Kept[index])) && body.Last.TryGetValue(index, out var first) && first.Valid ? first.Base : s.Starts[index];
+            // (the arm with the phone, found as it was: posed before - what was under that)
+            var kept = s.Kept != null && index < s.Kept.Length && s.Kept[index];
+            var basis = again && body.Last.TryGetValue(index, out var first) && first.Valid ? first.Base : kept ? StartOf(body, index, s.Was[index]) : s.Starts[index];
             body.Last[index] = new Written { Valid = true, Base = basis, Result = *bone };
         }
+        NoteLowered(actor, s.Touched);   // (the phone goes in the hand after: PhoneCarry.cs)
         // (the face's, the hair's, a hat's skeleton: carried along with the bone each hangs on)
         MoveHungSkeletons(actor, pose, s.Before);
     }
