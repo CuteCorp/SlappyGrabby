@@ -26,9 +26,9 @@
     "RepoUrl": "https://github.com/CandyAppleUwU/SlappyGrabby",
     "TestingAssemblyVersion": "0.1.1824",
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/CandyAppleUwU/SlappyGrabby/releases/download/latest/latest.zip",
-    "DownloadLinkTesting": "https://github.com/CandyAppleUwU/SlappyGrabby/releases/download/latest/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/CandyAppleUwU/SlappyGrabby/releases/download/latest/latest.zip",
+    "DownloadLinkInstall": "https://github.com/CuteCorp/SlappyGrabby/releases/download/latest/latest.zip",
+    "DownloadLinkTesting": "https://github.com/CuteCorp/SlappyGrabby/releases/download/latest/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/CuteCorp/SlappyGrabby/releases/download/latest/latest.zip",
     "LastUpdate": 1798015809,
     "DownloadCount": 125573,
     "TestingDalamudApiLevel": 15
