@@ -601,7 +601,9 @@ public sealed partial class Plugin {
     }
 
     /// <summary>Lalafell are left out (they look like children) - as they're drawn: a Lalafell made another race with
-    /// Glamourer / Mare is drawn as that race (allowed); anyone made a Lalafell that way is drawn as one (left out).</summary>
+    /// Glamourer / Mare is drawn as that race (allowed); anyone made a Lalafell that way is drawn as one (left out).
+    /// Children of any race (NPCs, or anyone drawn with a child's body) are left out just the same: wherever a Lalafell's
+    /// spoken of here or asked about with these, a child is one too.</summary>
     /// <summary>You're drawn as a Lalafell: grabbing, slapping and hand holding only as LalaGuard allows; no leashing anyone - the phone and a
     /// leash on a minion only.</summary>
     private static bool SelfLalafell => false;
@@ -622,4 +624,5 @@ public sealed partial class Plugin {
     {
         return false;
     }
+    private const byte ChildBody = 4;   // (the settings' body type that's a child's)
 }
