@@ -14,3 +14,14 @@ obj/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# The props' models: in a release of their own, not in git (tools/PropPieces/README.md)
+/props/
+
+# Notes and settings of your own
+docs/plans/
+.claude/worktrees/
+.claude/settings.local.json
+
+# What ImGui leaves where it ran
+imgui.ini

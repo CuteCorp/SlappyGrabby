@@ -2,6 +2,11 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Ape.Posing;
+using static SlappyProps.PropTurns;
+using static SlappyProps.SceneFront;
+using static SlappyProps.SceneMath;
+using static SlappyProps.SceneSays;
 
 namespace SlappyProps;
 
@@ -14,12 +19,13 @@ public sealed partial class PropScene
     public const int SmokePoses=5;
     readonly Dictionary<(long,Hand),Assist> assists=new();
     public Assist? AssistOf(long actor,Hand hand)=>assists.TryGetValue((actor,hand),out var a)?a:null;
-    static Hand Other(Hand h)=>h==Hand.Left?Hand.Right:Hand.Left;
     public Prop InMouth(long actor){foreach(var p in items.Values)if(p.Owner==actor&&p.Mouth&&p.Side==null)return p;return null;}
 
     public bool SetPose(long actor,long id,int pose)
     {
-        if(!items.TryGetValue(id,out var p)||p.Owner!=actor||p.Rig.Kind!="smoke"||pose<0||pose>=SmokePoses)return false;
+        if(!items.TryGetValue(id,out var p)||p.Owner!=actor||p.Rig.Kind is not ("smoke" or "sparkler" or "purse" or "pistol" or "dumbbell" or "fan" or "towel" or "book" or "bubbles" or "ball" or "dart" or "hoop" or "dartboard" or "race" or "board" or "cards" or "pool" or "drink" or "seat")&&!GardenRig.Fixture(p.Rig.Kind)||pose<0||pose>=(p.Rig.Kind=="purse"?BagPoses(p.Rig):p.Rig.Kind=="pistol"?PistolPoses.Length:Fixture(p.Rig.Kind)?PlayPoses(p.Rig.Kind):Gym(p)?GymPoses(p.Rig.Kind):SmokePoses))return false;
+        if(Gym(p)&&p.Pose!=pose)GymPosed(p);else if(p.Rig.Kind=="purse"&&p.Pose!=pose){if(pose==OnStrap&&!Slings(p.Rig))return false;BagPosed(p,pose);}
+        if(p.Rig.Kind=="drink"&&pose>0&&(pose>2||TopHold.Of(p.Type,p.Rig)==null))return false;
         p.Pose=pose;return true;
     }
     public bool SetLips(long actor,long id,float lips)
@@ -52,6 +58,7 @@ public sealed partial class PropScene
         var a=actors[p.Owner];var m=a.Lips;float s=p.Aside,k=MathF.Abs(s);
         var corner=a.Corner==default?new Vector3(.0125f,.0004f,-.0045f):a.Corner;
         var over=m.Axis(new Vector3(corner.X*s,corner.Y*k*k,corner.Z*k*k));
+        if(p.Rig.Kind=="flower")return RoseIn(p,m,(a.Seam!=default?a.Seam:m.At)+over);
         // (a sweet: all of it inside, its stick straight out)
         if(p.Rig.Kind=="sweet")
         {
@@ -60,9 +67,11 @@ public sealed partial class PropScene
         }
         return Between(p,m,m.Turn*Rot(Y,.05f*(1-k)+AsideYaw*s)*Rot(X,a.Hang+(Math.Max(a.Hang,AsideDown)-a.Hang)*k),over);
     }
+    /// <summary>A flower by its stem, across between the teeth: its head to one side, a little ahead and up.</summary>
+    static Pose RoseIn(Prop p,Pose m,Vector3 seam)=>AtSocket(p,new(p.Rig.Nip[0],p.Rig.Nip[1],p.Rig.Nip[2]),seam-m.Axis(Z)*(.0015f*p.Size),Onto(Z,-Y,Unit(m.Axis(X)*(.95f*p.Works.RoseTo)+m.Axis(Z)*.24f+m.Axis(Y)*.10f,X),m.Axis(Z)));
     // One in the lips, turned so: through the middle of them, its end a little further in.
     Pose Between(Prop p,Pose m,Quaternion q,Vector3 over=default)=>
-        AtSocket(p,new Vector3(p.Rig.Mouth),(actors[p.Owner].Seam is var seam&&seam!=default?seam:m.At)+over-m.Axis(Z)*(LipsIn*p.Size)-Vector3.Transform(Z,q)*(LipsDeep*p.Size),q);
+        AtSocket(p,MouthOf(p),(actors[p.Owner].Seam is var seam&&seam!=default?seam:m.At)+over-m.Axis(Z)*(LipsIn*p.Size)-Vector3.Transform(Z,q)*(LipsDeep*p.Size),q);
     // Lips parting for one on its way, closing on it; open again as it's taken from them. (in: how long till it's there; out: since it's leaving)
     static float Parted(Prop p,float till,float leaving)=>
         p.Thick*(Ease((.42f-till)/.24f)*(1.30f-.30f*Ease((.06f-till)/.16f)))*(1+.40f*Ease(leaving/.12f))*(1-Ease((leaving-.16f)/.26f));
@@ -72,27 +81,18 @@ public sealed partial class PropScene
         float side=Sign(p.Side);
         return p.Pose switch
         {
-            1=>turn*FromTo(new Vector3(side*.40f,.46f,.79f)),
-            2=>turn*FromTo(new Vector3(side*.20f,.60f,.80f)),
-            4=>turn*FromTo(new Vector3(side*.16f,-.62f,.77f)),
+            1=>turn*TwoBone.Between(Z,new Vector3(side*.40f,.46f,.79f)),
+            2=>turn*TwoBone.Between(Z,new Vector3(side*.20f,.60f,.80f)),
+            4=>turn*TwoBone.Between(Z,new Vector3(side*.16f,-.62f,.77f)),
             _=>turn*Rot(X,.24f),
         };
-    }
-    static Quaternion FromToAny(Vector3 from,Vector3 to)
-    {
-        var axis=Vector3.Cross(from,to);
-        return axis.LengthSquared()<1e-9f?Quaternion.Identity:Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis),MathF.Acos(Math.Clamp(Vector3.Dot(from,to),-1,1)));
-    }
-    static Quaternion FromTo(Vector3 way)
-    {
-        way=Vector3.Normalize(way);var axis=Vector3.Cross(Z,way);
-        return axis.LengthSquared()<1e-9f?Quaternion.Identity:Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis),MathF.Acos(Math.Clamp(way.Z,-1,1)));
     }
     // ...and at the lips, for a drag. (The ways a wrist has it easiest there: so is how far in the fingers lean, going up.)
     public static float DragLean(int pose)=>pose switch {1=>.5f,2=>1.2f,3=>.6f,_=>.75f};
     Pose DragPose(Prop p,Pose m,Vector3 forward)
     {
         float side=Sign(p.Side);
+        if(p.Rig.Kind=="flower")return RoseIn(p,m,actors[p.Owner].Seam is var seam&&seam!=default?seam:m.At);
         var q=p.Pose switch
         {
             1=>m.Turn*Rot(Y,-side*.26f)*Rot(X,-.20f),
@@ -130,12 +130,6 @@ public sealed partial class PropScene
     static readonly Vector3 PackUp=Vector3.Normalize(new Vector3(-.61f,.71f,-.35f)), PackHand=new(0,.45f,.89f);
     public Vector3 PackSpot {get;set;}=new(-.068f,-.136f,.304f);
     static readonly Vector3 PocketUp=Vector3.Normalize(new Vector3(-.46f,.56f,.68f)), PocketHand=new(.09f,-.74f,.67f);   // (the fingers down in it, the palm to the leg)
-    static float Smooth(float x){x=Math.Clamp(x,0,1);return x*x*x*(10-15*x+6*x*x);}
-    static Quaternion Framed(Vector3 up,Vector3 side)
-    {
-        up=Unit(up,Y);side=Unit(side-up*Vector3.Dot(side,up),X);var third=Vector3.Cross(up,side);
-        return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(new Matrix4x4(side.X,side.Y,side.Z,0,third.X,third.Y,third.Z,0,up.X,up.Y,up.Z,0,0,0,0,1)));
-    }
     string RunTakeOne(Job j,ActorPose a,float age)
     {
         var p=j.P;var t=j.T;
@@ -165,22 +159,21 @@ public sealed partial class PropScene
             float u=Smooth((v-InPocket)/(UpAt-InPocket))*(1-Smooth(gone/PutBack));
             Vector3 p0=pocket+Hip(new(.008f,-.055f,-.004f)),p1=pocket+Hip(new(.045f,.095f,.075f)),p2=spot+Out(new(.085f,-.075f,.035f))*size;
             // (arms too short for it: as far down as they go)
-            var reach=p0-a.Shoulder(t.Side.Value);float most=.98f*a.Reach/1.14f;
-            if(reach.Length()>most)p0=a.Shoulder(t.Side.Value)+Unit(reach,-Y)*most;
+            p0=ArmPlacer.Within(a.Shoulder(t.Side.Value),p0,.98f*a.Reach/1.14f);
             // (dug for, and pushed well down)
             p0+=Hip(new(-.004f,-.026f,0))*(Bump(InPocket-.16f,.16f,.20f)+Ease((gone-PutBack+.16f)/.16f)*(1-Ease((gone-PutBack-.04f)/.20f)));
             float w=1-u;
             var at_=p0*(w*w*w)+p1*(3*w*w*u)+p2*(3*w*u*u)+spot*(u*u*u);
             var turn=Quaternion.Slerp(Framed(Hip(PocketUp),Hip(PocketHand)),Framed(up,way),u);
             up=Vector3.Transform(Z,turn);way=Vector3.Transform(X,turn);
-            t.Grip=new(at_,FromToAny(t.Grip.Axis(Z),up)*t.Grip.Turn);
+            t.Grip=new(at_,TwoBone.Between(t.Grip.Axis(Z),up)*t.Grip.Turn);
             t.Away=1;t.Show=Ease((u-.03f)/.10f);
             t.Leaving=gone>PutBack+.16f;
         }
         else
         {
             float near=Smooth((age-.1f)/.9f)*(1-Smooth(gone/.9f));
-            t.Grip=new(Vector3.Lerp(t.Grip.At,spot,near),FromToAny(t.Grip.Axis(Z),Vector3.Normalize(Vector3.Lerp(t.Grip.Axis(Z),up,near)))*t.Grip.Turn);
+            t.Grip=new(Vector3.Lerp(t.Grip.At,spot,near),TwoBone.Between(t.Grip.Axis(Z),Vector3.Normalize(Vector3.Lerp(t.Grip.Axis(Z),up,near)))*t.Grip.Turn);
             t.Away=near;
         }
         t.HandWay=way;
@@ -210,6 +203,12 @@ public sealed partial class PropScene
             {
                 float there=p.ByHand?SmokeThere:.62f;
                 p.AtLips=p.Lipped=p.ByHand;
+                if(p.Rig.Kind=="flower")
+                {
+                    // (a rose: by its stem from below and before them, its head across to the other side)
+                    there=1.05f;p.Works.RoseTo=-Sign(p.Side);float near=Smooth(age/there);var to=DragPose(p,m,forward);
+                    if(age<there+LetGo){Bring(p,to,m.Axis(Y)*.90f+forward*.45f,near,false);faces.Add(new(p.Owner,Use.ToLips,.03f,.35f,0,0,0,.1f,0,Ease((age-there+.5f)/.3f),Round:Parted(p,there-age,-1)));return null;}
+                }
                 // (there: the lips close on it, then the fingers let go)
                 if(age<there+LetGo){if(!p.ByHand)Move(p,DragPose(p,m,forward),Ease(age/there),false);faces.Add(new(p.Owner,Use.ToLips,.03f,.35f,0,0,0,.1f,0,Ease((age-there+.5f)/.3f),Round:Parted(p,there-age,-1)));return null;}
                 p.Side=null;p.Held=null;p.Mouth=true;return "complete";
@@ -219,6 +218,7 @@ public sealed partial class PropScene
                 // (the hand goes to it; then it's the hand's)
                 float there=p.ByHand?SmokeThere:.60f, away=p.ByHand?SmokeBack:.60f;
                 p.Mouth=age<there;p.Lipped=p.ByHand;p.AtLips=p.ByHand&&age<there;
+                if(p.Rig.Kind=="flower"&&age<there+.10f)p.HandWay=m.Axis(Y)*.90f+forward*.45f;   // (as it was put there: got hold of from outside, it stayed bent right back)
                 p.Grip=age<there?LipsPose(p):p.ByHand?p.Grip:Pose.Blend(LipsPose(p),p.Grip,Ease((age-there)/away));
                 faces.Add(new(p.Owner,Use.TakeOut,.03f,.35f,0,0,0,0,0,1-Ease((age-there-.14f)/.3f),Round:Parted(p,-1,age-there)));
                 return age>there+away?"complete":null;
@@ -239,7 +239,7 @@ public sealed partial class PropScene
                 float bring=p.ByHand?SmokeThere:.62f;const float over=3.75f;
                 float v=age-(lips?0:bring);
                 // (a cigar takes its time: turned in the flame, drawn on again and again. A match: the flame it's got)
-                bool cigar=p.Rig.Burns.Length==3,match=t.Rig.Kind=="match";float glows=1;
+                bool cigar=Fat(p.Rig),match=t.Rig.Kind=="match";float glows=1;
                 if(cigar&&v>1.72f){float more=MathF.Min(v-1.72f,2.1f);glows=1-.62f*(.5f-.5f*MathF.Cos(more*2*MathF.PI/1.05f));v-=more;}
                 var held=p.Grip;
                 p.Lipped=p.ByHand&&p.Side!=null;p.AtLips=p.Lipped&&v<2.55f;
@@ -269,16 +269,15 @@ public sealed partial class PropScene
                 var facing=Facing(Unit(Flat(forward),Z));
                 float own=Sign(t.Side);
                 var up=Vector3.Transform(Vector3.Normalize(new Vector3(own*.39f,.89f,-.23f)),facing);
-                var turn=FromToAny(Y,up)*facing*Upright;
+                var turn=TwoBone.Between(Y,up)*facing*Upright;
                 t.HandWay=Vector3.Transform(new Vector3(own*-.88f,.43f,.16f),facing);
                 var goal=AtSocket(t,match?TipOf(t):new Vector3(t.Rig.Tip),fire+(match?Y*(.006f*t.Size):default),turn);
-                var from=a.Shoulder(t.Side.Value);var off=goal.At-from;
-                if(off.Length()>.96f*a.Reach)goal=goal with {At=from+Unit(off,Z)*(.96f*a.Reach)};
+                goal=goal with {At=ArmPlacer.Within(a.Shoulder(t.Side.Value),goal.At,.96f*a.Reach)};
                 if(match||Jets(t))
                 {
                     // (a match, a torch: the hand as it has it easiest, the flame where it's to be)
                     if(!match)goal=Aimed(t,tip,Vector3.Transform(Vector3.Normalize(new Vector3(own*-.53f,.78f,.33f)),facing),.034f);
-                    else goal=AtSocket(t,TipOf(t),fire+Y*(.006f*t.Size),FromToAny(Y,Vector3.Transform(Vector3.Normalize(new Vector3(own*.45f,.89f,0)),facing))*facing*Upright);
+                    else goal=AtSocket(t,TipOf(t),fire+Y*(.006f*t.Size),TwoBone.Between(Y,Vector3.Transform(Vector3.Normalize(new Vector3(own*.45f,.89f,0)),facing))*facing*Upright);
                     t.HandWay=null;t.Placing=true;t.ToBe=goal;
                 }
                 t.Grip=Pose.Blend(t.Grip,goal,near);t.Away=near;

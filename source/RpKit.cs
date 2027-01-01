@@ -3,6 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using static SlappyProps.SceneFront;
+using static SlappyProps.SceneMath;
+using static SlappyProps.SceneSays;
 
 namespace SlappyProps;
 
@@ -17,6 +20,10 @@ public sealed partial class PropScene
         dt=Math.Clamp(dt,0,.25f);
         switch(p.Rig.Kind)
         {
+            case "dumbbell" or "fan" or "towel" or "book" or "bubbles" or "ball" or "dart":GymLives(p,dt);break;
+            case "sparkler":SparkLives(p,dt);break;
+            case "hoop":HoopLives(p,dt);break;
+            case "smoke" when BurnsDown(p):Smoulders(p,dt);break;
             case "smoke" when p.Rig.Burns.Length==3:
                 if(p.Lit&&p.Pack==null)
                 {
@@ -25,33 +32,36 @@ public sealed partial class PropScene
                     if(p.Fill<=0)Light(p,false);
                 }
                 // (more than hangs on: it falls off by itself)
-                if(p.Ash>1)Drop(p);
+                if(p.Ash>1)DropAsh(p);
                 if(p.Fell>=0){p.Fell+=dt;if(p.Fell>.55f)p.Fell=-1;}
                 if(p.Snipped>=0){p.Snipped+=dt;if(p.Snipped>.7f)p.Snipped=-1;}
                 break;
             case "match":
                 if(p.Lit){p.Fill=MathF.Max(0,p.Fill-dt/MatchLasts);if(p.Fill<=0)Light(p,false);}
                 break;
+            case "food":if(p.Fell>=0){p.Fell+=dt;if(p.Fell>.65f)p.Fell=-1;}break;
             case "sweet":
                 if(p.Mouth&&p.Side==null)p.Fill=MathF.Max(.06f,p.Fill-dt/SweetLasts);
                 break;
         }
     }
     /// <summary>Its ash off.</summary>
+    void DropAsh(Prop p){float had=MathF.Min(p.Ash,1);Drop(p);Fell_?.Invoke(p,had*.6f);}
     static void Drop(Prop p){p.FellFrom=MathF.Min(p.Ash,1);p.Fell=0;p.Ash=.03f;}
     /// <summary>Where it burns: that end of it, however short it is by now.</summary>
     internal static Vector3 TipOf(Prop p)
     {
         var r=p.Rig;
-        if(r.Burns.Length==3)return new(0,0,r.Burns[1]+(r.Burns[0]-r.Burns[1])*p.Fill);
+        if(r.Burns.Length==3)return new(0,0,r.Burns[1]+(r.Burns[0]-r.Burns[1])*p.Fill+p.Pushed);
         if(r.Kind=="match"){var (x,z)=Burnt(p);return new(x*.6f,0,MathF.Min(z+.013f,r.Tip[2]-.002f*(1-p.Fill)));}
+        if(r.Kind=="sparkler")return new(0,0,Sparks.EndOf(p));
         return r.Tip.Length==3?new(r.Tip):default;
     }
     // (a match: how far down it's charred, and how far over what's charred has bent)
     static (float X,float Z) Burnt(Prop p){var b=p.Rig.Burn;float gone=1-p.Fill;return (.0042f*gone*gone,b[2]+(b[1]-.0016f-b[2])*p.Fill);}
 
-    static readonly Vector3 None=new(.0001f);
-    static Part Gone(Vector3 at)=>Part.Map(at,at,Quaternion.Identity,None);
+    // (a lid in the other hand: where that has it by now)
+    static Vector3 LidOff(Prop p){float o=Ease(p.Open);return new(p.LidBy*.060f*o*o,0,(.045f+.35f*p.Rig.Lid[2])*o);}
     /// <summary>What of it moves, over what its rig does by itself.</summary>
     void SampleMore(Prop p)
     {
@@ -60,6 +70,7 @@ public sealed partial class PropScene
         Vector3 Down(float t)=>Vector3.Transform(-Y*(4.9f*t*t/p.Size),Quaternion.Inverse(p.Grip.Turn));
         switch(r.Kind)
         {
+            case "smoke" when r.Thins.Length>0:SampleBurn(p);break;
             case "smoke" when r.Burns.Length==3:
             {
                 float foot=TipOf(p).Z,off=foot-r.Burns[0],full=r.Burns[2];var by=Z*off;var at=new Vector3(0,0,r.Burns[0]);
@@ -74,20 +85,36 @@ public sealed partial class PropScene
                 else{b[5]=Part.Move(by+fell);b[6]=Part.Move(by+fell-Z*(full*(1-MathF.Max(ash,.05f))));}
                 break;
             }
+            case "firework" or "sparkler":Sparks.Sample(p,FireAge(p),FuseLeft(p));break;
+            case "hoop":SampleHoop(p);break;
+            case "dartboard":SampleBoard(p);break;
             case "match":
             {
                 var (x,z)=Burnt(p);var m=r.Burn;
                 b[2]=Part.Move(Z*(z-m[0]));b[3]=Part.Move(new(x,0,-x*.35f));b[4]=p.Lit||p.Fill<.999f?Part.Move(new(x,0,-x*.35f)):Gone(new(0,0,m[1]));
                 break;
             }
+            case "gift":
+            {
+                // (a ring's box: its lid back on its hinge. A big one: lifted off by the other hand - or tipped back too, if that's got something in it)
+                float o=Ease(p.Open);
+                if(p.LidBy==0){var pin=new Vector3(0,r.Box[4]-.002f,r.Lid[2]);b[2]=Part.Map(pin,pin,Rot(X,-1.75f*o),Vector3.One);}
+                else b[2]=Part.Move(LidOff(p));
+                break;
+            }
+            case "fan":SampleGym(p);break;
+            case "book":SampleBook(p);break;
+            case "bubbles":SampleSoap(p);break;
             case "cutter":b[2]=Part.Move(X*(-r.Travel*p.Action));b[3]=Part.Move(X*(r.Travel*p.Action));break;
             case "matchbox":b[2]=Part.Move(Z*(r.Slide*Ease(p.Open)));break;
             case "box":
             {
                 var pin=new Vector3(r.Hinge);b[2]=Part.Map(pin,pin,Rot(X,-1.80f*Ease(p.Open)),Vector3.One);
-                Left(p,3);break;
+                if(Round(p))SlicesLeft(p,3);else Left(p,3);break;
             }
             case "crate":Left(p,2);break;
+            case "food":case "bag":case "console":SampleSnack(p);break;
+            case "dish":case "cutlery":case "phone":Moves.Sample(p);break;
             case "sweet":
             {
                 float s=MathF.Cbrt(.10f+.90f*p.Fill);var at=new Vector3(0,0,r.Sweet[2]-r.Sweet[3]*.40f);b[2]=Part.Map(at,at,Quaternion.Identity,new(s));
@@ -142,47 +169,42 @@ public sealed partial class PropScene
     // (so many of them left in it: the last are taken first; one that's being taken is drawn by itself)
     void Left(Prop p,int first)
     {
+        // (a six: whichever's nearest to the hand that takes is the one that goes, so it's not always the last)
+        if(p.Rig.Kind=="crate")
+        {
+            int none=Emptied(p);foreach(var q in items.Values)if(q.Pack==p&&q.Slot is >=0 and <30)none|=1<<q.Slot;
+            for(int i=0;i<p.Rig.Holds;i++)if((none>>i&1)!=0)p.Parts[first+i]=Gone(new(p.Rig.Slots[i][0],p.Rig.Slots[i][1],p.Rig.Slots[i][2]));
+            return;
+        }
         int n=p.Count;foreach(var q in items.Values)if(q.Pack==p)n--;
         for(int i=Math.Max(n,0);i<p.Rig.Holds;i++)p.Parts[first+i]=Gone(new(p.Rig.Slots[i][0],p.Rig.Slots[i][1],p.Rig.Slots[i][2]));
     }
 
     // ---- where two hands do something: the spot they meet at (off the middle of the shoulders, the chest's way), how each thing's turned there and
     // which side of it its hand's on. Looked for offline: the easiest for both arms. The one's hand x to its own side.
-    internal readonly record struct Meet(Vector3 At,Quaternion One,Vector3 OneSide,Quaternion Two,Vector3 TwoSide);
-    static Vector3 Mir(Vector3 v,float s)=>v with {X=v.X*s};
-    static Quaternion Mir(Quaternion q,float s)=>s>0?q:new(q.X,-q.Y,-q.Z,q.W);
-    readonly record struct Front(Quaternion Chest,Vector3 Middle,float Size,float S)
-    {
-        public Vector3 Way(Vector3 v)=>Vector3.Transform(Mir(v,S),Chest);
-        public Vector3 At(Vector3 v)=>Middle+Way(v)*Size;
-        public Quaternion Turn(Quaternion q)=>Quaternion.Normalize(Chest*Mir(q,S));
-    }
-    static Front FrontOf(ActorPose a,Hand? side)=>new(a.Chest==default?Facing(a.Lips.Axis(Z)):a.Chest,(a.LeftShoulder+a.RightShoulder)/2,a.Reach/.524f,Sign(side));
     // One brought there and back. (near: how far)
-    void Bring(Prop p,Pose goal,Vector3? way,float near,bool round=true)
+    public void Bring(Prop p,Pose goal,Vector3? way,float near,bool round=true)
     {
+        // (not begun with yet: which way round the hand has it there is looked for as it sets off, not where that was going to be a moment ago)
+        if(near<=0&&p.Up==null){p.Placing=true;p.Away=0;p.Lipped=false;return;}
         if(p.Round&&round)goal=goal with {Turn=Quaternion.Normalize(goal.Turn*Rot(Z,MathF.PI))};
         if(way is {} hand&&p.Rig.Kind=="drink")goal=goal with {Turn=HandleTo(p,goal.Turn,hand)};
         // (held up for a drink that's being made: from there, not from where it's only held)
         if(!p.Kept&&p.Up is {} up){goal=Pose.Blend(up,goal,near);p.Grip=p.Before;near=1-(1-Smooth(p.Raised))*(1-near);}
         p.Placing=true;p.Away=near;p.Lipped=false;
-        var from=actors[p.Owner].Shoulder(p.Side.Value);var off=goal.At-from;float most=.96f*actors[p.Owner].Reach;
-        if(off.Length()>most)goal=goal with {At=from+Unit(off,Z)*most};
+        goal=goal with {At=Ape.Posing.ArmPlacer.Within(actors[p.Owner].Shoulder(p.Side.Value),goal.At,.96f*actors[p.Owner].Reach)};
         p.ToBe=goal;p.Grip=Pose.Blend(p.Grip,goal,near);if(way is {} w)p.HandWay=w;
     }
     // (put down, a little further than an arm goes: the hand as near as it gets, the rest let be)
-    const float Nearly=1.45f;
-    internal static bool Near(ActorPose a,Hand hand,Vector3 pos)=>Vector3.Distance(pos,a.Shoulder(hand))<=a.Reach*Nearly;
     // (up to it softly, back softly)
-    static float There(float age,float come,float leaves,float go)=>Smooth(age/come)*(1-Smooth((age-leaves)/go));
 
     // ---- the end cut off a cigar
     string RunSnip(Job j,ActorPose a,float age)
     {
         var p=j.P;var t=j.T;var f=FrontOf(a,p.Side);var m=TwoHands.Snip;
         const float come=.85f,cuts=1.30f,leaves=1.75f,go=.85f;
-        float near=There(age,come,leaves,go),off=.030f*(1-Smooth((age-.70f)/.42f))+.034f*Smooth((age-1.50f)/.35f);
-        var spot=f.At(m.At);var one=f.Turn(m.One);var along=Vector3.Transform(Z,one);
+        float near=ThereAndBack(age,come,leaves,go),off=.030f*(1-Smooth((age-.70f)/.42f))+.034f*Smooth((age-1.50f)/.35f);
+        var spot=BeforeChest(a,f,f.At(m.At));var one=f.Turn(m.One);var along=Vector3.Transform(Z,one);
         Bring(p,AtSocket(p,new(0,0,.0012f),spot,one),f.Way(m.OneSide),near);
         // (over the end of it, from off it; the two blades home at once, and open again)
         Bring(t,AtSocket(t,default,spot-along*(off*p.Size),f.Turn(m.Two)),f.Way(m.TwoSide),near);
@@ -193,7 +215,7 @@ public sealed partial class PropScene
         return age>=leaves+go?"complete":null;
     }
     // (their eyes on it)
-    void Watches(long who,Use of,Vector3 spot,float much)
+    public void Watches(long who,Use of,Vector3 spot,float much)
     {
         var a=actors[who];var chest=a.Chest==default?Facing(a.Lips.Axis(Z)):a.Chest;
         faces.Add(new(who,of,0,0,0,0,0,.12f*much,0,Math.Max(.001f,.6f*much),0,Vector3.Transform(spot-(a.LeftShoulder+a.RightShoulder)/2,Quaternion.Inverse(chest)),much));
@@ -205,11 +227,11 @@ public sealed partial class PropScene
     {
         var p=j.P;var t=j.T;var f=FrontOf(a,p.Side);var m=TwoHands.Strike;
         const float come=.80f,leaves=1.30f,go=.80f;
-        float near=There(age,come,leaves,go);
+        float near=ThereAndBack(age,come,leaves,go);
         var box=f.Turn(m.Two);if(t.Round)box=Quaternion.Normalize(box*Rot(Z,MathF.PI));var strip=Vector3.Transform(Z,box);var out_=Vector3.Transform(X,box)*(Vector3.Dot(Vector3.Transform(X,box),f.Way(X))<0?-1:1);
         // (set on the end of the strip, drawn along it - and off, in a curve)
         float run=Smooth((age-StruckAt+.06f)/.20f),rest=Ease((age-StruckAt-.12f)/.25f);
-        var spot=f.At(m.At);var on=spot+strip*((-.019f+.040f*run)*t.Size)+out_*((.0010f+.045f*rest)*t.Size)+strip*(.018f*rest*t.Size)+Y*(.02f*rest*t.Size);
+        var spot=BeforeChest(a,f,f.At(m.At));var on=spot+strip*((-.019f+.040f*run)*t.Size)+out_*((.0010f+.045f*rest)*t.Size)+strip*(.018f*rest*t.Size)+Y*(.02f*rest*t.Size);
         var side=t.Rig.Strike;
         Bring(t,AtSocket(t,new(side[0]*(Vector3.Dot(Vector3.Transform(X,box),f.Way(X))<0?-1:1),side[1],side[2]),spot,box),f.Way(m.TwoSide),near,false);
         Bring(p,AtSocket(p,new(0,0,p.Rig.Tip[2]),on,f.Turn(m.One)),f.Way(m.OneSide),near);
@@ -221,7 +243,7 @@ public sealed partial class PropScene
     string RunShakeOut(Job j,ActorPose a,float age)
     {
         var p=j.P;var f=FrontOf(a,p.Side);const float out_=.52f;
-        float near=There(age,.30f,.62f,.45f),s=MathF.Sin(MathF.Max(0,age-.16f)*2*MathF.PI*5.2f)*Ease((age-.16f)/.10f)*(1-Ease((age-out_)/.16f));
+        float near=ThereAndBack(age,.30f,.62f,.45f),s=MathF.Sin(MathF.Max(0,age-.16f)*2*MathF.PI*5.2f)*Ease((age-.16f)/.10f)*(1-Ease((age-out_)/.16f));
         var held=p.Grip;var at=held.At+f.Way(new(.03f,.06f,.05f))*f.Size;
         Bring(p,new(at+f.Way(X)*(.030f*s*f.Size),Quaternion.Normalize(Rot(f.Way(Z),-f.S*.55f*s)*held.Turn)),null,near);
         if(age>=out_&&p.Lit)Light(p,false);
@@ -234,25 +256,34 @@ public sealed partial class PropScene
         // (its burning end there: from the hand's side, so steeply down)
         var spot=t.World(own);var from=a.Shoulder(p.Side.Value);var ahead=Unit(Flat(spot-from),Z);ahead=Vector3.Transform(ahead,Rot(Y,yaw));
         var way=ahead*MathF.Cos(down)-Y*MathF.Sin(down);
-        return AtSocket(p,TipOf(p),spot,Quaternion.Normalize(Between(Z,way)));
+        return AtSocket(p,TipOf(p),spot,Quaternion.Normalize(Ape.Posing.TwoBone.Between(Z,way)));
+    }
+    // How steeply down it goes in there to have its ash tapped off, to be stubbed out, and which way its other end is up, off facing whoever has it (a right
+    // hand's): by how it's held, the way that wrist has it easiest. Worked out offline ("Grip fixes") - its end to them whatever the hold, it was folded double.
+    static (float Tap,float Stub,float Way) TrayWay(Prop p)
+    {
+        const float d=MathF.PI/180;float s=-Sign(p.Side);
+        var (tap,stub,way)=p.Rig.Kind=="match"?(32f,40f,150f):p.Pose switch{2 or 4=>(50f,62f,178f),3=>(28f,48f,-36f),1=>(50f,66f,-6f),_=>(50f,66f,-14f)};
+        return (tap*d,stub*d,way*d*s);
     }
     string RunTap(Job j,ActorPose a,float age)
     {
         var p=j.P;var t=j.T;var f=FrontOf(a,p.Side);
         const float come=.75f,go=.75f,leaves=1.62f;
-        float near=There(age,come,leaves,go),first=Bumped(age,1.02f),second=Bumped(age,1.27f),tap=first+second;
+        float near=ThereAndBack(age,come,leaves,go),first=Bumped(age,1.02f),second=Bumped(age,1.27f),tap=first+second;
         Pose goal;
         if(t!=null)
         {
             if(!items.ContainsKey(t.Id))return "tray gone";
-            goal=InTray(p,t,new(0,0,t.Rig.Floor+.040f+Hang(p)),.62f,-f.S*.35f,a);
+            var way=TrayWay(p);goal=InTray(p,t,new(0,0,t.Rig.Floor+.040f+Hang(p)),way.Tap,way.Way,a);
         }
         // (none near: out to the side, onto the ground)
-        else goal=AtSocket(p,TipOf(p),f.At(new(.27f,-.42f,.30f)),Between(Z,f.Way(Vector3.Normalize(new(.35f,-.62f,.70f)))));
+        else goal=AtSocket(p,TipOf(p),f.At(new(.27f,-.42f,.30f)),Ape.Posing.TwoBone.Between(Z,f.Way(Vector3.Normalize(new(.35f,-.62f,.70f)))));
         // (knocked: its end down a little, quick, and up)
         var over=Vector3.Transform(X,goal.Turn);
         goal=goal with {Turn=Quaternion.Normalize(Rot(Unit(Vector3.Cross(Vector3.Transform(Z,goal.Turn),-Y),over),.16f*tap)*goal.Turn)};
         Bring(p,goal,null,near);
+        if(age>=1.06f&&(j.Heard&4)==0){j.Heard|=4;Fell_?.Invoke(p,(p.Rig.Burns.Length==3?p.Ash:.18f)*.3f);}
         if(age>=1.31f&&(j.Heard&2)==0)
         {
             j.Heard|=2;float had=p.Rig.Burns.Length==3?p.Ash:.18f;
@@ -264,7 +295,6 @@ public sealed partial class PropScene
         return age>=leaves+go?"complete":null;
     }
     static float Hang(Prop p)=>p.Rig.Burns.Length==3?p.Rig.Burns[2]*p.Ash:0;
-    static float Bumped(float t,float at)=>Ease((t-at)/.05f)*(1-Ease((t-at-.05f)/.11f));
     /// <summary>So much ash knocked off one: (as it happens) its end, how much.</summary>
     public event Action<Prop,float> Fell_;
     string RunStub(Job j,ActorPose a,float age)
@@ -272,15 +302,15 @@ public sealed partial class PropScene
         var p=j.P;var t=j.T;var f=FrontOf(a,p.Side);
         if(!items.ContainsKey(t.Id))return "tray gone";
         const float come=.80f,leaves=2.05f,go=.80f;
-        float near=There(age,come,leaves,go),down=Smooth((age-.62f)/.45f)*(1-Smooth((age-leaves)/.30f)),grind=Ease((age-1.10f)/.12f)*(1-Ease((age-1.90f)/.12f)),turns=MathF.Sin((age-1.10f)*9.5f)*grind;
+        float near=ThereAndBack(age,come,leaves,go),down=Smooth((age-.62f)/.45f)*(1-Smooth((age-leaves)/.30f)),grind=Ease((age-1.10f)/.12f)*(1-Ease((age-1.90f)/.12f)),turns=MathF.Sin((age-1.10f)*9.5f)*grind;
         var spot=new Vector3(.010f*turns,.006f*MathF.Cos((age-1.10f)*9.5f)*grind,t.Rig.Floor+.050f*(1-down)+.006f-.003f*grind+Hang(p)*(1-down));
-        var goal=InTray(p,t,spot,1.02f,-f.S*.35f,a);
+        var way=TrayWay(p);var goal=InTray(p,t,spot,way.Stub,way.Way,a);
         goal=goal with {Turn=Quaternion.Normalize(Rot(Vector3.Transform(Z,goal.Turn),.7f*turns)*goal.Turn)};
         Bring(p,goal,null,near);
         if(age>=1.12f&&p.Ash>.05f){t.Fill=MathF.Min(1,t.Fill+.10f*p.Ash);p.Ash=.03f;}
         if(age>=1.45f&&p.Lit)Light(p,false);
         // (let go of, there: it's one of those in it now)
-        if(age>=1.98f&&(j.Heard&2)==0){j.Heard|=2;p.Spent=true;Leave(t,p.Rig.Kind=="match"?'m':p.Rig.Burns.Length==3?'g':'c');t.Fill=MathF.Min(1,t.Fill+.05f);}
+        if(age>=1.98f&&(j.Heard&2)==0){j.Heard|=2;p.Spent=true;Leave(t,p.Rig.Kind=="match"?'m':Fat(p.Rig)?'g':'c');t.Fill=MathF.Min(1,t.Fill+.05f);}
         if(p.Spent)p.Show=0;
         Watches(p.Owner,Use.StubOut,t.World(new(0,0,t.Rig.Floor)),near*.8f);
         return age>=leaves+go?"complete":null;
@@ -294,6 +324,9 @@ public sealed partial class PropScene
     public void SetMore(long id,float fill,int count,bool cut,float ash,string ends)
     {
         if(!items.TryGetValue(id,out var p)||p.Busy||p.Rig.Kind is "drink" or "shaker")return;
+        if(BurnsDown(p)){HearBurn(p,fill,cut,ash);return;}
+        // (a sparkler burns down here by itself: only what's news)
+        if(p.Rig.Kind=="sparkler"&&p.Lit&&MathF.Abs(fill-p.Fill)<.15f)return;
         if(fill>=0)p.Fill=fill;if(count>=0&&p.Rig.Holds>0)p.Count=Math.Min(count,p.Rig.Holds);p.Cut=cut;p.Ash=ash;if(p.Rig.Kind=="ashtray")p.Ends=ends??"";
     }
     public void Refill(long id){if(items.TryGetValue(id,out var p)&&!p.Busy&&p.Rig.Holds>0)p.Count=p.Rig.Holds;}
@@ -306,19 +339,19 @@ public sealed partial class PropScene
     // As it lies in there: its burning end in over the ash, a little down.
     static Pose InNotch(Prop p,Prop t,int notch)
     {
-        var n=t.Rig.Rests[notch];bool fat=p.Rig.Burns.Length==3;float foot=TipOf(p).Z,on=MathF.Max(foot-(fat?.046f:.040f),foot*.30f),thick=fat?p.Rig.Thick:.0040f,dip=.10f;
+        var n=t.Rig.Rests[notch];bool fat=Fat(p.Rig);float foot=TipOf(p).Z,on=MathF.Max(foot-(fat?.046f:.040f),foot*.30f),thick=fat?p.Rig.Thick:.0040f,dip=.10f;
         var (sin,cos)=MathF.SinCos(n[3]);var way=new Vector3(-cos*MathF.Cos(dip),-sin*MathF.Cos(dip),-MathF.Sin(dip));
         // (so deep in it as it's wide)
         float deep=MathF.Sqrt(MathF.Max(0,1-MathF.Min(1,(thick/t.Rig.CutR)*(thick/t.Rig.CutR))));
         var spot=new Vector3(n[0],n[1],n[2]-t.Rig.CutR*.86f+thick+t.Rig.CutR*.30f*(1-deep));
-        var turn=Quaternion.Normalize(t.Grip.Turn*Between(Z,way));
+        var turn=Quaternion.Normalize(t.Grip.Turn*Ape.Posing.TwoBone.Between(Z,way));
         return AtSocket(p,new(0,0,on),t.World(spot),turn);
     }
     public bool RestIn(long actor,long id,long tray)
     {
         Reason="";
         if(!items.TryGetValue(id,out var p)||p.Owner!=actor||p.Side==null||p.Busy||p.Rig.Kind!="smoke"||!items.TryGetValue(tray,out var t)||t.Rig.Kind!="ashtray"||!t.Placed)return Reject("Nothing to rest it in");
-        if(jobs.Any(q=>q.P.Owner==actor))return Reject("Finish the current gesture first");
+        if(jobs.Any(q=>q.P.Owner==actor&&!OneHanded.Together(Use.RestOn,p,false,q.R.Action,q.P,q.T!=null)))return Reject("Finish the current gesture first");
         int notch=FreeNotch(t);if(notch<0)return Reject("There's no room in that one");
         p.On=t;p.Notch=notch;p.Busy=true;jobs.Add(new Job{P=p,T=null,R=new(actor,id,Use.RestOn,tray),Serial=++serial,Start=clock,Initial=p.Fill});return true;
     }
@@ -350,7 +383,7 @@ public sealed partial class PropScene
             if(age<.6f)return null;p.Uncapped=true;return "complete";
         }
         var f=FrontOf(a,p.Side);var m=TwoHands.Tab;const float come=.75f,leaves=1.55f,go=.75f;
-        float near=There(age,come,leaves,go);var pin=new Vector3(p.Rig.Tab);
+        float near=ThereAndBack(age,come,leaves,go);var pin=new Vector3(p.Rig.Tab);
         Bring(p,AtSocket(p,pin,f.At(m.At),f.Turn(m.One)),f.Way(m.OneSide),near);
         p.Open=Ease((age-.92f)/.50f);
         if(age>.20f&&age<leaves+.10f)
@@ -374,7 +407,7 @@ public sealed partial class PropScene
             if(age>=.20f&&p.Flung<0&&!p.Uncapped)p.Flung=0;Hear(j,0,age-.20f,"pop",p.World(new(p.Rig.Cap)));
             if(age<.6f)return null;p.Uncapped=true;return "complete";
         }
-        const float come=.80f,pops=1.28f,leaves=1.60f,go=.80f;float near=There(age,come,leaves,go);
+        const float come=.80f,pops=1.28f,leaves=1.60f,go=.80f;float near=ThereAndBack(age,come,leaves,go);
         if(t!=null)
         {
             // a lighter's end under its edge, over a finger: down with the hand, off it comes

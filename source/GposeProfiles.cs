@@ -1,33 +1,41 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Numerics;
 using System.Text.Json;
-using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Objects.Types;
 
 namespace GrabbySlappy;
 
-// GPose: each actor there its own DPS settings - picked at the top of the DPS settings window ("Editing: You / ..."),
-// each starting as a copy of yours. Shown on that actor as a pair's are: their settings put in the same form a pair's
-// plugin sends (StyleFor) - so everything that goes by a pair's settings goes by these. Forgotten when GPose ends; the
-// preset bar saves and loads them like your own (while that actor's picked).
-public sealed partial class Plugin {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, Settings> gposeSettings = new();     // (each actor's own - edited in the window)
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, RemotePlayer> gposeStyles = new();   // (...the same, as a pair's would come)
-    internal nint gposeEditing;                                             // (the actor whose settings the window shows - 0: yours)
+// GPose: each actor there its own DPS settings - picked in the DPS window's actors' table, by targeting them or in
+// Configure Holes ("Editing"), each starting as a copy of yours. Shown on that actor as a pair's are: their settings put
+// in the same form a pair's plugin sends (StyleOf) - so everything that goes by a pair's settings goes by these. Forgotten
+// when GPose ends; the preset bar saves and loads them (while that actor's picked). Yourself there is no actor of those:
+// your copy goes by your own settings, the very ones (EditedAs, GposeSelfMirror).
+internal sealed class ActorSettings(Settings mainConfig, Scene scene, Pairs pairs, Func<nint, bool, bool> rebuildStyle, Action<nint> autoLoadPresets,
+    Action<nint> forgetPresets) {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, Settings> gposeSettings = ByAddress.Shared<Settings>();     // (each actor's own - edited in the window)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, RemotePlayer> gposeStyles = ByAddress.Shared<RemotePlayer>();   // (...the same, as a pair's would come)
+    private nint gposeEditing;                                             // (the actor whose settings the window shows - 0: yours)
     private bool gposeProfilesWas;
+    private long editingGoneSince;                                         // (the edited one not there, since when - 0: there)
+    // (yourself: which preset's on is said once there's a character - your saved settings are never loaded over. Again
+    // once you're back: the plugin turned on again, logged in again)
+    private bool selfPresetSynced;
     private string? gposeMineBefore;   // (your DPS settings as they were going into GPose - back to them coming out)
     // (what's GPose's only: the DPS window's settings - a preset's - and the climax UI's, the tip's)
-    private static readonly string[] GposeOnlyFields = DpsPresetFields.Concat(new[] {
-        "ClimaxUi", "HeartScale", "HeartOpacity", "CumShowTip", "DripTipAlong", "DripTipUp", "DripTipSide",
-        "CumTipAlong", "CumTipUp", "CumTipSide", "CumTipPitch", "CumTipYaw", "CumTipAlongF", "CumTipUpF", "CumTipSideF", "CumTipPitchF", "CumTipYawF",
+    private static readonly string[] GposeOnlyFields = DpsPreset.DpsPresetFields.Concat(new[] {
+        nameof(Settings.ClimaxUi), nameof(Settings.HeartScale), nameof(Settings.HeartOpacity), nameof(Settings.CumShowTip),
+        nameof(Settings.DripTipAlong), nameof(Settings.DripTipUp), nameof(Settings.DripTipSide),
+        nameof(Settings.CumTipAlong), nameof(Settings.CumTipUp), nameof(Settings.CumTipSide), nameof(Settings.CumTipPitch), nameof(Settings.CumTipYaw),
+        nameof(Settings.CumTipAlongF), nameof(Settings.CumTipUpF), nameof(Settings.CumTipSideF), nameof(Settings.CumTipPitchF),
+        nameof(Settings.CumTipYawF),
     }).Distinct().ToArray();
 
     private string GposeMineSnapshot() {
         var values = new Dictionary<string, object?>();
         foreach(var name in GposeOnlyFields)
             if(typeof(Settings).GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance) is { } field) values[name] = field.GetValue(mainConfig);
-        return JsonSerializer.Serialize(values, DpsPresetJson);
+        return JsonSerializer.Serialize(values, DpsPreset.DpsPresetJson);
     }
 
     /// <summary>Your DPS settings put back as they were going into GPose (into these settings).</summary>
@@ -37,8 +45,8 @@ public sealed partial class Plugin {
             using var doc = JsonDocument.Parse(gposeMineBefore);
             foreach(var property in doc.RootElement.EnumerateObject())
                 if(typeof(Settings).GetField(property.Name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance) is { } field)
-                    try { field.SetValue(into, property.Value.Deserialize(field.FieldType, DpsPresetJson)); } catch(Exception) { }
-        } catch(Exception ex) { Log.Warning($"[gpose settings] couldn't put yours back: {ex.Message}"); }
+                    try { field.SetValue(into, property.Value.Deserialize(field.FieldType, DpsPreset.DpsPresetJson)); } catch(Exception) { }
+        } catch(Exception ex) { Log.Warning($"[gpose settings] couldn't put yours back: {ex}"); }
     }
 
     private static readonly Newtonsoft.Json.JsonSerializerSettings ProfileJson = new() {
@@ -46,41 +54,67 @@ public sealed partial class Plugin {
         TypeNameHandling = Newtonsoft.Json.TypeNameHandling.Auto,
     };
 
+    /// <summary>What's written of them. In GPose: your DPS settings as they were before it - what's changed there is GPose's only.</summary>
+    internal Settings ToSave() {
+        if(gposeMineBefore == null) return mainConfig;
+        var copy = CopyOf(mainConfig);
+        GposeMineRestore(copy);
+        return copy;
+    }
+
+    internal bool HasSnapshot => gposeMineBefore != null;
+    internal int Gposes { get; private set; }   // (how many have begun: what's said of one isn't said of the next)
+    internal bool WasPosing => gposeProfilesWas;
+    internal nint EditedActor => gposeEditing;
+    internal bool SceneMode => Client.IsGPosing || !scene.Actors.IsEmpty;
+    internal Settings Yours() => mainConfig;
+    internal bool HasOwn(nint actor) => gposeSettings.ContainsKey(actor);
+    internal Settings? Own(nint actor) => gposeSettings.TryGetValue(actor, out var own) ? own : null;
+    internal bool HasStyle(nint actor) => gposeStyles.ContainsKey(actor);
+    internal bool IsPairCopy(nint actor) => gposePairs.ContainsKey(actor);
+    internal IEnumerable<RemotePlayer> Styles => gposeStyles.Values;
+    internal IEnumerable<KeyValuePair<nint, Settings>> Profiles => gposeSettings.OrderBy(g => g.Key).Where(g => !ReferenceEquals(g.Value, mainConfig));
+
     /// <summary>This actor's settings: its own in GPose, if it has some - else yours.</summary>
-    private Settings SettingsFor(nint actor) =>
+    internal Settings Of(nint actor) =>
         actor != 0 && !gposeSettings.IsEmpty && SceneMode && gposeSettings.TryGetValue(actor, out var own) ? own : mainConfig;
 
     /// <summary>What this actor's settings are, as a pair's come: its own in GPose - else the pair's (or none).</summary>
-    private RemotePlayer? StyleFor(nint actor) =>
+    internal RemotePlayer? StyleOf(nint actor) =>
         actor != 0 && !gposeStyles.IsEmpty && SceneMode && gposeStyles.TryGetValue(actor, out var own) ? own :
-        RemoteFor(actor) ?? (actor != 0 && !gposePairs.IsEmpty && gposePairs.TryGetValue(actor, out var pair) ? pair : null);
+        pairs.For(actor) ?? (actor != 0 && !gposePairs.IsEmpty && gposePairs.TryGetValue(actor, out var pair) ? pair : null);
 
     /// <summary>(GPose) Whether this actor's penis is dynamic: its own settings say so - or, your own character there (no
     /// settings of its own), yours. Anyone else: left as their model has it.</summary>
-    private bool GposePenisOn(nint actor) {
+    internal bool GposePenisOn(nint actor) {
         if(gposeSettings.TryGetValue(actor, out var own)) return own.PenisRests || own.PenisPhysicsOn;
         return mainConfig.PenisRests || mainConfig.PenisPhysicsOn;   // (no settings of its own: yours - every actor posed there)
     }
 
-    /// <summary>(GPose) Your own character as posed there (its copy of you).</summary>
-    private bool GposeSelf(nint actor) {
-        if(!Client.IsGPosing || SelfActor() is not { } self) return false;
-        // (only the one the plugin goes by as you - every other actor, a clone of you too, is one of its own)
-        return actor == self.Address;
-    }
+    /// <summary>(GPose) Your own actor there: your copy that isn't an actor of yours.</summary>
+    internal IGameObject? GposeSelfCopy() => Objects.LocalPlayer is { } self ? Presence.CopyOf(self, scene.IsActor) : null;
+
+    /// <summary>Your character - in GPose your copy there, whoever you're posing as. 0: none.</summary>
+    internal nint You => (Client.IsGPosing ? GposeSelfCopy()?.Address : Objects.LocalPlayer?.Address) ?? 0;
+
+    /// <summary>What's edited when that character is picked. You (in GPose your copy there): 0, your own settings - unless
+    /// your copy's been given some of its own (over IPC): those, they're what it goes by.</summary>
+    internal nint EditedAs(nint actor) =>
+        actor != 0 && actor == You && !(gposeSettings.TryGetValue(actor, out var own) && !ReferenceEquals(own, mainConfig)) ? 0 : actor;
 
     /// <summary>Whether this one goes by your own settings: you - but in GPose, not the actor you're posing as if it's
     /// been given settings of its own (they go by those).</summary>
-    private bool MineFor(nint actor) => actor != 0 && SelfActor()?.Address == actor && !(Client.IsGPosing && gposeStyles.ContainsKey(actor));
+    internal bool Mine(nint actor) => actor != 0 && SelfActor()?.Address == actor && !(Client.IsGPosing && gposeStyles.ContainsKey(actor));
 
-    /// <summary>(GPose) An actor's name as the DPS lists show it - one with none: "Actor 206".</summary>
-    internal string GposeActorName(nint actor) {
-        foreach(var (address, name) in DpsPoseActors()) if(address == actor) return name;
-        foreach(var o in Objects) if(o.Address == actor) return o.Name.TextValue.Length > 0 ? o.Name.TextValue : $"Actor {o.ObjectIndex}";
-        return "-";
-    }
+    /// <summary>A pair whose plugin didn't send that setting (an older one): theirs is off - never yours put on them. Not a
+    /// pair (GPose's actors, your copy): yours, as ever.</summary>
+    internal bool SentNone(nint actor) => !Client.IsGPosing && actor != (SelfActor()?.Address ?? 0) && pairs.For(actor) != null;
 
-    /// <summary>(The GPose window) whose DPS settings it shows: the actor picked there - your own character, or none: yours.</summary>
+    internal int[]? JiggleStyle(nint actor) => StyleOf(actor)?.Jiggles.JiggleStyle;
+    internal float[]? Jiggle(nint actor) => StyleOf(actor)?.Jiggles.Jiggle;
+    internal (float From, float To)? BellyDepth(nint actor) => StyleOf(actor)?.Body.BellyDepth;
+    internal float? React(nint actor) => StyleOf(actor)?.Jiggles.React;
+
     private nint gposeTargetSeen = -1;   // (the GPose target when whose settings are edited last followed it)
 
     /// <summary>(GPose: the DPS tab, Configure Holes) whose settings are edited follows the actor you target - picked
@@ -90,203 +124,162 @@ public sealed partial class Plugin {
         var picked = Targets.GPoseTarget is Dalamud.Game.ClientState.Objects.Types.ICharacter t && t.ObjectIndex >= 200 ? t.Address : 0;
         if(picked == gposeTargetSeen) return;
         gposeTargetSeen = picked;
-        // (yourself there: your own settings - "You"; given some of its own there (over IPC): those - they're what it goes by)
-        var ownThere = gposeSettings.TryGetValue(picked, out var own) && !ReferenceEquals(own, mainConfig);
-        GposeEditActor(picked != 0 && picked == (GposeSelfCopy()?.Address ?? 0) && !ownThere ? 0 : picked);
+        Edit(EditedAs(picked));
     }
 
-    internal void GposeEditActor(nint actor) {
-        if(actor == 0) { gposeEditing = 0; return; }   // (every actor picked has its own - the one you pose as too)
+    /// <summary>(The GPose window) whose DPS settings it shows: the actor picked there, or 0 for yours.</summary>
+    internal void Edit(nint actor) {
         gposeEditing = actor;
-        if(!gposeSettings.ContainsKey(actor)) { gposeSettings[actor] = CopyOfMySettings(); RebuildStyle(actor); }
+        editingGoneSince = 0;
+        if(actor == 0) {
+            // (not before there's a character: loaded at the title screen, yours would be missed)
+            if(!selfPresetSynced && mainConfig.Enabled && Client.IsLoggedIn && SelfActor() != null) { selfPresetSynced = true; autoLoadPresets(0); }
+            return;
+        }
+        if(gposeSettings.ContainsKey(actor)) return;
+        StartProfile(actor);
+        rebuildStyle(actor, false);
+        autoLoadPresets(actor);
     }
 
-    /// <summary>/slappy test gpose: whose DPS settings are whose, said in chat - each actor, the one being edited, a few
-    /// of each one's settings (and which settings object - the same number twice: the same settings).</summary>
-    internal void GposeSettingsDebug() {
-        if(!Client.IsGPosing) { Chat.Print("[Slappy & Grabby] not in GPose"); return; }
-        static string Of(Settings s) =>
-            $"#{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s) % 10000} moans {(s.MoanOn ? "on" : "off")} v{s.MoanVoice}, plap {s.PlapSound}, cum ({s.CumColor.X:0.00},{s.CumColor.Y:0.00},{s.CumColor.Z:0.00}), dyn.penis {(s.PenisRests ? "on" : "off")}, jiggle {string.Join("", Array.ConvertAll(s.JiggleOn ?? Array.Empty<bool>(), b => b ? "1" : "0"))}";
-        var target = Targets.GPoseTarget?.Address ?? 0;
-        Chat.Print($"[gpose] you: {Of(mainConfig)}");
-        Chat.Print($"[gpose] editing: {(gposeEditing == 0 ? "you" : GposeActorName(gposeEditing))}, GPose target: {(target == 0 ? "none" : GposeActorName(target))}");
-        foreach(var o in Objects) {
-            if(o.ObjectIndex < 200 || o is not Dalamud.Game.ClientState.Objects.Types.ICharacter) continue;
-            var a = o.Address;
-            var own = gposeSettings.TryGetValue(a, out var s) ? Of(s) : "no settings of its own (yours / none)";
-            Chat.Print($"[gpose] {o.ObjectIndex} {GposeActorName(a)}{(GposeSelf(a) ? " (you)" : "")}{(a == gposeEditing ? " [editing]" : "")}: {own}{(gposeStyles.ContainsKey(a) ? "" : (gposeSettings.ContainsKey(a) ? " - NOT APPLIED" : ""))}");
-        }
+    internal Settings StartProfile(nint actor) {
+        var own = gposeSettings[actor] = CopyOfMySettings();
+        // (IPC gave your targeted copy its own settings: the window showed yours for it - its own now)
+        if(gposeEditing == 0 && gposeTargetSeen == actor && GposeSelfCopy()?.Address == actor) gposeEditing = actor;
+        return own;
+    }
+
+    internal void StopEditing(nint actor) {
+        if(gposeEditing == actor) gposeEditing = 0;
+    }
+
+    /// <summary>(An actor of yours removed) its settings gone with it, and what it's remembered by: the game can give its
+    /// address to the next one.</summary>
+    internal void Forget(nint actor) {
+        forgetPresets(actor);
+        gposeSettings.TryRemove(actor, out _);
+        gposeStyles.TryRemove(actor, out _);
+        StopEditing(actor);
     }
 
     /// <summary>The settings the DPS window shows now: the GPose actor picked's own - else yours.</summary>
-    private Settings EditingSettings => gposeEditing != 0 && SceneMode && gposeSettings.TryGetValue(gposeEditing, out var own) ? own : mainConfig;
+    internal Settings Editing => gposeEditing != 0 && SceneMode && gposeSettings.TryGetValue(gposeEditing, out var own) ? own : mainConfig;
 
-    /// <summary>The DPS settings shown now are an actor's own - not yours.</summary>
+    /// <summary>The DPS settings shown now are an actor's own - not your saved ones.</summary>
     internal bool EditingAnActor => gposeEditing != 0 && SceneMode && gposeSettings.ContainsKey(gposeEditing);
+    /// <summary>...and somebody else's: your copy in GPose has its own too, but it's you.</summary>
+    internal bool EditingAnother => EditingAnActor && gposeEditing != GposeSelfCopy()?.Address;
+    /// <summary>Your settings, for what's yours alone in the DPS settings: null while somebody else's are shown.</summary>
+    internal Settings? MineToo => EditingAnother ? null : mainConfig;
 
-    /// <summary>(UI, every frame) GPose over: every actor's own settings forgotten.</summary>
-    private void UpdateGposeProfiles() {
-        var posing = Client.IsGPosing;
+    internal void Enter() {
+        gposeMineBefore = GposeMineSnapshot();
+        Gposes++;
+    }
+
+    /// <summary>(GPose) A preset picked or saved for yourself by hand is yours from then on, as out of GPose: coming out,
+    /// what it holds is put back as it is now, not as it was going in.</summary>
+    internal void Keep(IEnumerable<string> fields) {
+        if(gposeMineBefore == null) return;
+        var kept = JsonSerializer.Deserialize<Dictionary<string, object?>>(gposeMineBefore, DpsPreset.DpsPresetJson) ?? new();
+        foreach(var name in fields)
+            if(typeof(Settings).GetField(name) is { } field) kept[name] = field.GetValue(mainConfig);
+        gposeMineBefore = JsonSerializer.Serialize(kept, DpsPreset.DpsPresetJson);
+    }
+
+    internal void Leave(Action save) {
+        // (out of GPose: yours as they were before it)
+        if(gposeMineBefore != null) { GposeMineRestore(mainConfig); gposeMineBefore = null; save(); }
+        gposeProfilesWas = false;
+        selfPresetSynced = false;
+        (gposeEditing, gposeTargetSeen, editingGoneSince) = (0, -1, 0);   // (whose settings are shown followed GPose's target)
+    }
+
+    internal void Update(bool posing) {
+        if(!mainConfig.Enabled || !Client.IsLoggedIn) selfPresetSynced = false;
         if(!posing) {
-            if(gposeProfilesWas) { CleanUpCum(); gposeFilled.Clear(); fillDrips.Clear(); }   // (out of GPose: the fluid there gone - it's not where it was)
             // (an actor of your own out here keeps its own settings while it's there - Actors.cs; GPose's go with GPose)
             // (...an actor of yours keeps its own through GPose and out again - the rest are forgotten)
             if(!gposeSettings.IsEmpty)
-                foreach(var gone in gposeSettings.Keys.Where(a => !IsActor(a) || !ObjectAlive(a)).ToList()) { gposeSettings.TryRemove(gone, out _); gposeStyles.TryRemove(gone, out _); }
+                foreach(var gone in gposeSettings.Keys.Where(a => !scene.IsActor(a) || !Presence.Has(a)).ToList()) { gposeSettings.TryRemove(gone, out _); gposeStyles.TryRemove(gone, out _); }
             if(!gposeStyles.IsEmpty)
                 foreach(var gone in gposeStyles.Keys.Where(a => !gposeSettings.ContainsKey(a)).ToList()) gposeStyles.TryRemove(gone, out _);
-            if(gposeEditing != 0 && !IsActor(gposeEditing)) gposeEditing = 0;
+            if(gposeEditing != 0 && !scene.IsActor(gposeEditing)) gposeEditing = 0;
             if(!gposePairs.IsEmpty) gposePairs.Clear();
-            // (out of GPose: yours as they were before it)
-            if(gposeMineBefore != null) { GposeMineRestore(mainConfig); gposeMineBefore = null; Save(); }
-            gposeProfilesWas = false;
+            // (never been in GPose this session, or just left it: yourself gets its preset identity synced once)
+            if(!selfPresetSynced && gposeEditing == 0) Edit(0);
             return;
         }
-        if(!gposeProfilesWas) { gposeMineBefore = GposeMineSnapshot(); CleanUpCum(); gposeFilled.Clear(); fillDrips.Clear(); }   // (into GPose: yours kept as they are - and the fluid lying about gone: its stand-ins showed up there as nameless actors)
         gposeProfilesWas = true;
+        // (an actor of yours keeps its own while it's drawn anew; anyone else gone: theirs go at once)
         if(!gposeSettings.IsEmpty)
-            foreach(var gone in gposeSettings.Keys.Where(a => !ObjectAlive(a)).ToList()) { gposeSettings.TryRemove(gone, out _); gposeStyles.TryRemove(gone, out _); if(gposeEditing == gone) gposeEditing = 0; }
-        if(gposeEditing != 0 && !ObjectAlive(gposeEditing)) gposeEditing = 0;
-        GposePairsFind();
+            foreach(var gone in gposeSettings.Keys.Where(a => !scene.IsActor(a) && !Presence.Has(a)).ToList()) { gposeSettings.TryRemove(gone, out _); gposeStyles.TryRemove(gone, out _); StopEditing(gone); }
+        DropEditedIfGone();
     }
 
-    // (GPose: a pair's actor there - the same name - goes by that pair's settings, as they sent them; till it's given
-    // settings of its own there)
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, RemotePlayer> gposePairs = new();
-    private double gposePairsAt = -10;
+    // (the one being edited, gone: kept two seconds - being drawn anew takes it away for a moment)
+    private void DropEditedIfGone() {
+        if(gposeEditing == 0 || Presence.Has(gposeEditing)) { editingGoneSince = 0; return; }
+        if(editingGoneSince == 0) editingGoneSince = Environment.TickCount64;
+        else if(Environment.TickCount64 - editingGoneSince >= 2000) (gposeEditing, editingGoneSince) = (0, 0);
+    }
 
-    /// <summary>(GPose, now and then) which actors there are your pairs' - by name.</summary>
-    private void GposePairsFind() {
-        var now = clock.Elapsed.TotalSeconds;
-        if(now - gposePairsAt < 0.5) return;
-        gposePairsAt = now;
-        Dictionary<string, RemotePlayer>? byName = null;
-        foreach(var remote in remotes.Values) {
-            if(remote.Owner == 0 || !ObjectAlive(remote.Owner)) continue;
-            var name = NameOf(remote.Owner);
-            if(name.Length > 0) (byName ??= new())[name] = remote;
-        }
-        var found = new Dictionary<nint, RemotePlayer>();
-        if(byName != null)
-            foreach(var obj in Objects)
-                if(obj.ObjectIndex >= 200 && obj is Dalamud.Game.ClientState.Objects.Types.ICharacter && !IsActor(obj.Address) && byName.TryGetValue(obj.Name.TextValue, out var theirs)) found[obj.Address] = theirs;
+    // (GPose: a pair's actor there - their copy - goes by that pair's settings, as they sent them; till it's given
+    // settings of its own there)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, RemotePlayer> gposePairs = ByAddress.Shared<RemotePlayer>();
+    internal void PairsFound(Dictionary<nint, RemotePlayer> found) {
         foreach(var gone in gposePairs.Keys) if(!found.ContainsKey(gone)) gposePairs.TryRemove(gone, out _);
         foreach(var (actor, theirs) in found) gposePairs[actor] = theirs;
     }
 
     /// <summary>A copy of your settings, for an actor to start from.</summary>
     private Settings CopyOfMySettings() {
-        try {
-            var text = Newtonsoft.Json.JsonConvert.SerializeObject(mainConfig, ProfileJson);
-            return Newtonsoft.Json.JsonConvert.DeserializeObject<Settings>(text, ProfileJson) ?? new Settings();
-        } catch(Exception ex) {
-            Log.Warning($"[gpose settings] couldn't copy yours: {ex.Message}");
+        try { return CopyOf(mainConfig); }
+        catch(Exception ex) {
+            Log.Warning($"[gpose settings] couldn't copy yours: {ex}");
             return new Settings();
         }
     }
+    /// <summary>(Throws when it can't: new ones in their place mustn't be saved as yours.)</summary>
+    internal static Settings CopyOf(Settings settings) =>
+        Newtonsoft.Json.JsonConvert.DeserializeObject<Settings>(Newtonsoft.Json.JsonConvert.SerializeObject(settings, ProfileJson), ProfileJson) ?? throw new InvalidOperationException("nothing came of it");
 
     private long gposeSelfMirroredAt;
+    private (nint Actor, int Changes, float Speed, bool Lalafell, bool Male) mirroredInputs;
 
     /// <summary>(GPose, every frame.) Your own character there while you pose as someone else: just another actor then,
     /// with no settings to go by - so it goes by yours (the very same ones: changed, it follows). Posed as again: yours
     /// as ever, and this is taken off.</summary>
-    private void GposeSelfMirror() {
+    internal void GposeSelfMirror(int changes) {
         if(GposeSelfCopy() is not { } me) return;
         var mirrored = gposeSettings.TryGetValue(me.Address, out var has) && ReferenceEquals(has, mainConfig);
-        if(SelfActor()?.Address == me.Address) {
+        var self = SelfActor();
+        if(self?.Address == me.Address) {
             if(mirrored) { gposeSettings.TryRemove(me.Address, out _); gposeStyles.TryRemove(me.Address, out _); }
             return;
         }
         if(has != null && !mirrored) return;   // (given settings of its own: those)
         var now = Environment.TickCount64;
-        if(mirrored && gposeStyles.ContainsKey(me.Address) && now - gposeSelfMirroredAt < 500) return;
+        var applied = mirrored && gposeStyles.ContainsKey(me.Address);
+        if(applied && now - gposeSelfMirroredAt < 500) return;
         gposeSelfMirroredAt = now;
+        // (a speed set over IPC or by a pair isn't saved. The body and the voice "As my character" can change too)
+        var lala = SelfLalafell;
+        var male = !lala && mainConfig.DpsOn && mainConfig.MoanOn && mainConfig.MoanGender is not (1 or 2) && self != null && !DrawnFemale(self.Address);
+        var inputs = (me.Address, changes, mainConfig.DpsSpeed, lala, male);
+        if(applied && inputs == mirroredInputs) return;
         gposeSettings[me.Address] = mainConfig;
-        RebuildStyle(me.Address, true);
+        if(rebuildStyle(me.Address, true)) mirroredInputs = inputs;
     }
 
-    /// <summary>That actor's settings, put in the form a pair's come in - what the bodies go by.</summary>
     private string gposeSelfMirrorJson = string.Empty;
-    private void RebuildStyle(nint actor, bool mirror = false) {
-        if(!mirror) ipcSettingsTouched = true;
-        if(!gposeSettings.TryGetValue(actor, out var own)) { gposeStyles.TryRemove(actor, out _); return; }
-        string json;
-        var saved = config;
-        config = own;
-        try {
-            json = "{\"v\":1" + DangleState() + JiggleState() + ReactState() + PlapState() + KnotState() + TipState() + MoanState() + FaceMoodState(own) + DpsSpeedState() + CumStyleState() + PenisSoftState() + LipsState() + "}";
-        } finally { config = saved; }
-        // (your own, mirrored: built again only when something's changed - what's going on it (how soft, how full) is kept)
-        if(mirror) {
-            if(json == gposeSelfMirrorJson && gposeStyles.ContainsKey(actor)) return;
-            gposeSelfMirrorJson = json;
-        }
-        try {
-            using var doc = JsonDocument.Parse(json);
-            var d = doc.RootElement;
-            var style = new RemotePlayer { Owner = actor };
-            ReceiveDangle(style, d);
-            ReceiveJiggle(style, d);
-            ReceiveReact(style, d);
-            ReceivePlap(style, d);
-            ReceiveKnot(style, d);
-            ReceiveTip(style, d);
-            ReceiveMoan(style, d);
-            ReceiveFaceMood(style, d);
-            ReceiveDpsSpeed(style, d);
-            ReceiveCumStyle(style, d);
-            ReceivePenisSoft(style, d);
-            ReceiveLips(style, d);
-            // (yours, not settings: not theirs)
-            style.BellyFill = 0f;
-            style.PenisSoftNow = null;
-            style.PenisHeldSoft = false;
-            style.PenisHardCount = 0;
-            style.PenisHardSeen = -1;
-            gposeStyles[actor] = style;
-        } catch(Exception ex) { Log.Warning($"[gpose settings] {NameOf(actor)}: {ex.Message}"); }
-    }
+    internal bool KeepMirror(nint actor, string json) =>
+        actor == mirroredInputs.Actor && json == gposeSelfMirrorJson && gposeStyles.ContainsKey(actor);
 
-    /// <summary>(The DPS settings window, in GPose) whose settings it shows: yours, or one of the actors' here.</summary>
-    internal void DrawGposeProfilePicker(float scale) {
-        if(!SceneMode) return;
-        var me = SelfActor()?.Address ?? 0;
-        var actors = DpsPoseActors();
-        string NameHere(nint who) { foreach(var (address, name) in actors) if(address == who) return name; return NameOf(who); }
-        if(gposeEditing != 0 && !actors.Any(a => a.Address == gposeEditing)) gposeEditing = 0;
-        // (an actor's, not yours: said so, in the actors' pink)
-        var theirs = gposeEditing != 0;
-        var pink = new System.Numerics.Vector4(1f, 0.45f, 0.75f, 1f);
-        if(theirs) ImGui.TextColored(pink, "Editing Actor:"); else ImGui.TextUnformatted("Editing:");
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(220 * scale);
-        if(theirs) { ImGui.PushStyleColor(ImGuiCol.FrameBg, new System.Numerics.Vector4(0.55f, 0.18f, 0.38f, 0.75f)); ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, new System.Numerics.Vector4(0.7f, 0.25f, 0.5f, 0.85f)); }
-        var open = ImGui.BeginCombo("##gposeediting", gposeEditing == 0 ? "You" : NameHere(gposeEditing) + (gposeSettings.ContainsKey(gposeEditing) ? "" : " (yours)"));
-        if(theirs) ImGui.PopStyleColor(2);
-        if(open) {
-            if(ImGui.Selectable("You", gposeEditing == 0)) gposeEditing = 0;
-            foreach(var (address, name) in actors)
-                if(ImGui.Selectable($"{name}{(gposeSettings.ContainsKey(address) ? " *" : "")}##gposeactor{address}", gposeEditing == address)) {
-                    gposeEditing = address;
-                    if(!gposeSettings.ContainsKey(address)) { gposeSettings[address] = CopyOfMySettings(); RebuildStyle(address); }
-                }
-            ImGui.EndCombo();
-        }
-        if(ImGui.IsItemHovered()) PluginTip.Text(Client.IsGPosing ? "GPose only: yours and each actor's DPS settings - changes here are put back when GPose ends.\nSave them with the preset bar while they're picked."
-            : "Whose DPS settings these are: yours, or an actor's own.\nAn actor's aren't kept - save them with the preset bar while it's picked.");
-        ImGui.Spacing();
-    }
-
-    /// <summary>(The DPS settings window) its settings drawn - for the actor picked in GPose: theirs, edited in place of
-    /// yours while it's drawn (nothing of yours touched or saved).</summary>
-    internal bool DrawDpsSettingsFor(Func<Settings, bool> draw) {
-        var actor = gposeEditing;
-        if(actor == 0 || !SceneMode || !gposeSettings.TryGetValue(actor, out var own)) return draw(config);
-        bool changed;
-        config = own;
-        try { changed = draw(own); }
-        finally { config = mainConfig; }
-        if(changed) RebuildStyle(actor);
-        return changed;
+    internal void SetStyle(nint actor, RemotePlayer? style, string? mirrorJson = null) {
+        if(style == null) gposeStyles.TryRemove(actor, out _);
+        else gposeStyles[actor] = style;
+        if(mirrorJson != null) gposeSelfMirrorJson = mirrorJson;
+        else if(actor == mirroredInputs.Actor) mirroredInputs = default;
     }
 }

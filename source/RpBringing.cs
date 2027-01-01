@@ -1,75 +1,66 @@
 using System;
 using System.Numerics;
+using Ape.Posing;
 using SlappyProps;
 
 namespace GrabbySlappy;
 
-public sealed partial class Plugin {
-    /// <summary>An arm that brings something to where something's done with it, and back: joint by joint, from how it holds it to how it
-    /// has it there. (In a line, the wrist went through places no wrist goes.) The arm's own frame, as HandPlace.</summary>
-    private sealed class RpBringing {
-        private const float D = MathF.PI / 180;
-        private readonly float[] from = new float[HandPlace.Joints], there = new float[HandPlace.Joints], going = new float[HandPlace.Joints];
-        private Vector3 wrist, fingers = Vector3.UnitZ, palm = -Vector3.UnitX;
-        private SlappyProps.Pose inHand;
-        private bool nowhere;
-        internal Vector3 Elbow;
-        internal Quaternion Collar = Quaternion.Identity;
-        /// <summary>Whether where it is now is known; how far it's gone over (0: as it's held).</summary>
+internal sealed partial class PropHands {
+    /// <summary>An arm that brings something to where something's done with it, and back: from how it holds it to how it has it there. The arm's
+    /// own frame, as HandPlace; what's in the hand is the world's.</summary>
+    internal sealed class RpBringing {
+        private const int Rounds = 24;                     // (the ways round it looks at: 15 degrees apart)
+        private readonly ArmTransfer goes = new(HandPlace.Guide);
+        /// <summary>Whether where it is now is known.</summary>
         internal bool Known;
-        internal float Much;
+        /// <summary>What's brought there goes on being turned and moved (a glass at somebody's lips): the whole arm goes along with that.</summary>
+        internal bool Follows;
+        internal Vector3 Elbow => goes.Elbow;
+        internal Quaternion Collar { get; private set; } = Quaternion.Identity;
 
-        internal void From(ReadOnlySpan<float> joints, Vector3 wrist, Vector3 fingers, Vector3 palm, SlappyProps.Pose inHand, bool alone = false) {
-            (this.wrist, this.fingers, this.palm, this.inHand, nowhere) = (wrist, fingers, palm, inHand, false);
-            if(alone) PropMotion.Put(joints, wrist, fingers, palm, 0, from); else joints.CopyTo(from);
-        }
+        internal void From(ReadOnlySpan<float> joints, Vector3 wrist, Vector3 fingers, Vector3 palm, SlappyProps.Pose inHand, bool alone = false) =>
+            goes.From(joints, HandPlace.Goal(wrist, fingers, palm), new(inHand.At, inHand.Turn), alone);
 
-        internal void Nowhere() { nowhere = true; Array.Clear(from); }
+        internal void Nowhere() => goes.FromNowhere();
+
+        /// <summary>The arm it set off from, all of it.</summary>
+        internal ArmSample Arm => goes.Start;
+        /// <summary>What's in it, as it had that where it set off from.</summary>
+        internal SlappyProps.Pose InHand => new(goes.StartHeld.At, goes.StartHeld.Turn);
 
         /// <summary>Which way round the hand has it there: what's easy, and near to how the arm is now.</summary>
         internal float Round(RpGripped hold, Vector3 grip, Vector3 axis, Vector3 side, float knuckles, float toTable) => Round(hold, grip, axis, side, knuckles, toTable, out _);
-        internal float Round(RpGripped hold, Vector3 grip, Vector3 axis, Vector3 side, float knuckles, float toTable, out float least) {
-            Span<float> q = stackalloc float[HandPlace.Joints];
-            var best = 0f;
-            least = float.MaxValue;
-            for(var k = -11; k <= 12; k++) {
-                var by = k * 15 * D;
-                var (w, f, n) = hold.Hand(grip, axis, Vector3.Transform(side, Quaternion.CreateFromAxisAngle(axis, by)), knuckles);
-                var cost = PropMotion.Solve(HandPlace.Shoulder + w * toTable, f, n, from, nowhere ? 0 : .12f, q);
-                if(cost < least) (least, best) = (cost, by);
-            }
-            return best;
+        internal float Round(RpGripped hold, Vector3 grip, Vector3 axis, Vector3 side, float knuckles, float toTable, out float least, bool rough = false) {
+            Span<ArmGuideGoal> ways = stackalloc ArmGuideGoal[Rounds];
+            var first = GoalOf(hold, grip, axis, side, knuckles, toTable);
+            for(var k = 0; k < Rounds; k++) ways[k] = ArmGuide.Turned(first, HandPlace.Shoulder + grip * toTable, axis, Way(k));
+            return Way(Math.Max(goes.Easiest(ways, rough ? 0 : 2, out least), 0));
+            static float Way(int k) => (k - 11) * MathF.Tau / Rounds;
         }
 
         /// <summary>How hard a hand has it so, by itself.</summary>
         internal static float Hard(RpGripped hold, Vector3 grip, Vector3 axis, Vector3 side, float knuckles, float toTable) {
             Span<float> q = stackalloc float[HandPlace.Joints], none = stackalloc float[HandPlace.Joints];
+            var fit = HandPlace.Guide.Hold(GoalOf(hold, grip, axis, side, knuckles, toTable), none, 0, q);
+            return fit.Found ? fit.Cost : float.MaxValue;
+        }
+
+        /// <summary>The hand of a hold there (off the shoulder, the world's metres), as the guide has it.</summary>
+        internal static ArmGuideGoal GoalOf(RpGripped hold, Vector3 grip, Vector3 axis, Vector3 side, float knuckles, float toTable) {
             var (w, f, n) = hold.Hand(grip, axis, side, knuckles);
-            return PropMotion.Solve(HandPlace.Shoulder + w * toTable, f, n, none, 0, q);
+            return HandPlace.Goal(HandPlace.Shoulder + w * toTable, f, n);
         }
 
         /// <summary>How far round it is in the hand there from how it's held.</summary>
-        internal float Turned(SlappyProps.Pose inThere) => nowhere ? 0 : 2 * MathF.Acos(Math.Clamp(MathF.Abs(Quaternion.Dot(inHand.Turn, inThere.Turn)), 0, 1));
+        internal float Turned(SlappyProps.Pose inThere) => goes.HeldTurn(new(inThere.At, inThere.Turn));
 
-        internal void Sets(Vector3 wrist, Vector3 fingers, Vector3 palm) { PropMotion.Solve(wrist, fingers, palm, from, nowhere ? 0 : .12f, there); Much = 0; }
+        internal void Sets(Vector3 wrist, Vector3 fingers, Vector3 palm) => goes.Toward(HandPlace.Goal(wrist, fingers, palm));
 
         /// <summary>The hand <paramref name="much"/> of the way there, and what's in it (in the hand's frame, the world's metres).</summary>
         internal (Vector3 Wrist, (Vector3 Fingers, Vector3 Palm) Hand, SlappyProps.Pose In) There(Vector3 wrist, Vector3 fingers, Vector3 palm, float much, float dt, float outward, SlappyProps.Pose inThere) {
-            Much = much;
-            Span<float> next = stackalloc float[HandPlace.Joints];
-            PropMotion.Put(there, wrist, fingers, palm, 0, next);
-            for(var i = 0; i < next.Length; i++) there[i] += Math.Clamp(next[i] - there[i], -9 * dt, 9 * dt);
-            if(nowhere) much = 1;
-            for(var i = 0; i < next.Length; i++) going[i] = from[i] + (there[i] - from[i]) * much;
-            HandPlace.Posed at = HandPlace.Pose(going), a = HandPlace.Pose(from), b = HandPlace.Pose(there);
-            // (what the solver's wrist leaves out at either end: put back, as much as it's there)
-            var offA = Quaternion.Normalize(Quaternion.Inverse(RpFrame(a.Fingers, a.Palm)) * RpFrame(this.fingers, this.palm));
-            var offB = Quaternion.Normalize(Quaternion.Inverse(RpFrame(b.Fingers, b.Palm)) * RpFrame(fingers, palm));
-            var hand = Quaternion.Normalize(RpFrame(at.Fingers, at.Palm) * Quaternion.Slerp(offA, offB, much));
-            var w = at.Wrist + Vector3.Lerp(this.wrist - a.Wrist, wrist - b.Wrist, much);
-            Elbow = SafeNormal(at.Elbow - at.Shoulder, -Vector3.UnitY);
-            Collar = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -outward * going[HandPlace.Forward]) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, outward * going[HandPlace.Lift]);
-            return (w, (Vector3.Transform(Vector3.UnitZ, hand), Vector3.Transform(Vector3.UnitY, hand)), nowhere ? inThere : SlappyProps.Pose.Blend(inHand, inThere, much));
+            var now = goes.Step(HandPlace.Goal(wrist, fingers, palm), new(inThere.At, inThere.Turn), much, dt, outward < 0, Follows);
+            Collar = ArmGuide.Collar(goes.Now, outward > 0 ? MotionSide.Left : MotionSide.Right);
+            return (now.Wrist, (now.Fingers, now.Palm), new(now.Held.At, now.Held.Turn));
         }
     }
 }

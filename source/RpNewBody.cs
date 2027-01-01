@@ -7,101 +7,172 @@ namespace GrabbySlappy;
 
 // Someone with a prop who's another body all at once - another race, another character in the same place: nothing kept of the
 // one before. And where the head's drawn, measured every frame a prop may go to its mouth.
-public sealed partial class Plugin {
+internal sealed partial class PropHands {
     /// <summary>What body someone has: their race, and a few of its measures - the skeleton's own place in memory says nothing,
     /// the next one's often made where the last one was.</summary>
-    private readonly record struct RpBodyIs(ushort Race, int Bones, Vector3 Head, Vector3 Hand);
-    private readonly Dictionary<nint, RpBodyIs> rpBodies = new();
+    internal readonly record struct RpBodyIs(ushort Race, int Bones, Vector3 Head, Vector3 Hand) {
+        // (a fraction of a millimetre at rest shouldn't make them put down what they hold)
+        internal bool SameAs(RpBodyIs other) {
+            const float mm = .001f;
+            return Race == other.Race && Bones == other.Bones &&
+                Vector3.DistanceSquared(Head, other.Head) < mm * mm && Vector3.DistanceSquared(Hand, other.Hand) < mm * mm;
+        }
+    }
+
+    private readonly Dictionary<nint, RpBodyIs> rpBodies = ByAddress.Map<RpBodyIs>();
 
     /// <summary>(As they're looked at each frame) another body than last time: all that was measured on that one let go of.</summary>
     private unsafe bool RpNewBody(nint who, Body body, hkaPose* pose) {
         int head = BoneIndex(body, pose, "j_kao"), hand = BoneIndex(body, pose, "j_te_l");
         if(head < 0 || hand < 0) return false;
         var now = new RpBodyIs(DrawnRace(who, out _), pose->Skeleton->Bones.Length, RestTransform(pose, head).At, RestTransform(pose, hand).At);
-        if(rpBodies.TryGetValue(who, out var was) && was == now) return false;
-        if(rpBodies.Count > 128) rpBodies.Clear();
+        var known = rpBodies.TryGetValue(who, out var was);
+        if(known && was.SameAs(now)) return false;
+        ByAddress.MakeRoom(rpBodies, 128, who);
         rpBodies[who] = now;
-        if(was == default) return false;
-        if(LoggingOn) Log.Warning($"[props] {who:X}: another body ({was.Race:0000} to {now.Race:0000}), measured again");
+        if(!known) return false;
+        Log.Event("props", $"{who:X}: another body (race {was.Race:0000} to {now.Race:0000}, bones {was.Bones} to {now.Bones}, head {was.Head} to {now.Head}, hand {was.Hand} to {now.Hand}), measured again");
         RpForgetBody(who);
         return true;
     }
 
     private void RpForgetBody(nint who) {
-        foreach(var item in rpItems.Values) {
+        foreach(var item in props.All) {
             if(item.P.Owner != who) continue;
-            if(item.P.Busy) rpScene?.Break(item.P.Id);
+            if(item.P.Busy) props.Scene?.Break(item.P.Id);
             item.P.Held = null;
             // (there again as the new hand's up with it)
-            if(!item.P.Placed) (item.Shown, item.There, item.Over) = (false, 0, 1);
+            if(!item.P.Placed) { (item.Shown, item.There) = (false, 0); item.Way.Finish(); }
             item.Resize = true;
         }
-        for(var side = 0; side < 2; side++) rpArms.Remove((who, side));
-        rpHeads.Remove(who);
-        rpGazes.Remove(who);
-        rpLips.Remove(who);
-        rpSeams.Remove(who);
-        rpLipsOff.Remove(who);
-        rpMouths.Remove(who);
+        RpForgetArms(who);
+        propEffects.Forget(who);
+        propFaces.Forget(who);
         rpHeadDrawn.Remove(who);
         rpHeadPosed.Remove(who);
-        rpHeadKnown.Remove(who);
-        kissLipsSteady.Remove(who);
+        leaning.Forget(who);
         // (and what was found in its skeletons, by where those were: the next ones can be in the same place)
         foreach(var key in anyBoneCache.Keys) if(key.Actor == who) anyBoneCache.TryRemove(key, out _);
         foreach(var key in anyBoneMissing.Keys) if(key.Actor == who) anyBoneMissing.TryRemove(key, out _);
-        // (new ones, not these emptied: the UI may be reading them)
-        (restTurns, armHandRest, gripBoneLocal, elbowFront) = (new(), new(), new(), new());
         // (what Customize+ did to the last one)
         var body = BodyFor(who);
-        foreach(var had in new[] { body, HandBody(who) }) (had.Skeleton, had.Drawn) = (0, null);   // (its bones' names read again)
+        foreach(var had in new[] { body, HandBody(who) }) (had.Rig, had.Drawn) = (null, null);   // (all that's of its bones let go of)
         (body.Pre, body.Delta, body.LocalDelta, body.Post, body.Drawn) = (null, null, null, null, null);
-        if(faceWrites.TryGetValue(who, out var face)) face.DrawnShift = Matrix4x4.Identity;
+        body.Legs.Forget();
+        faces.ForgetShift(who);
     }
 
     /// <summary>How big a prop is for someone: by their arm, as it's drawn.</summary>
-    private float RpSizeFor(nint who, int side) =>
-        Root(who, out _, out _, out var scale) && rpArms.TryGetValue((who, side), out var arm) && arm.Length > .01f ? RpSizeBy(who, scale.Y * arm.Length) : 1f;
+    internal float RpSizeFor(nint who, int side, bool bag = false) =>
+        Root(who, out _, out _, out var scale) && rpArms.TryGetValue((who, side), out var arm) && arm.Length > .01f ? RpSizeBy(who, scale.Y * arm.Length, bag) : 1f;
 
     /// <summary>...for an arm so long. A Lalafell's things are everyone's: small people in a big people's world.</summary>
-    private static float RpSizeBy(nint who, float arm) => DrawnLalafell(who) ? 1 : Math.Clamp(arm / .46f, .5f, 1.6f);
+    /// (But a bag: theirs. One of ours'd be on the ground with every step.)
+    internal static float RpSizeBy(nint who, float arm, bool bag = false) => DrawnLalafell(who) && !bag ? 1 : Math.Clamp(arm / .46f, bag ? .35f : .5f, 1.6f);
 
     /// <summary>(What the models are against how big it looks right in a hand and in the lips: true to life, a cigarette was a cigar on them)</summary>
-    private static float RpTypeSize(string type) => type switch { "rp_cigarette" => .66f, "rp_joint" => .72f, "rp_pack" => .72f, _ => 1 };
+    internal static float RpTypeSize(string type) => SlappyProps.PropScene.LikeOf(type) switch { "rp_cigarette" => .66f, "rp_joint" => .72f, "rp_pack" => .72f, _ => 1 };
 
     // ---- the head as it's drawn
 
-    private readonly Dictionary<nint, (int Frame, int Bone, nint Skeleton, Matrix4x4 Posed)> rpHeadPosed = new();
-    private readonly Dictionary<nint, (int Frame, Matrix4x4 Shift)> rpHeadDrawn = new();   // (against the head itself)
+    private readonly Dictionary<nint, (int Frame, bool Face, int Bone, Rig Rig, Matrix4x4 Posed)> rpHeadPosed = ByAddress.Map<(int Frame, bool Face, int Bone, Rig Rig, Matrix4x4 Posed)>();
+    private readonly Dictionary<nint, (int Frame, Matrix4x4 Shift)> rpHeadDrawn = ByAddress.Map<(int Frame, Matrix4x4 Shift)>();   // (against the head itself)
 
-    private static unsafe Matrix4x4? BoneMatrix(hkaPose* pose, int index) {
+    internal static unsafe Matrix4x4? BoneMatrix(hkaPose* pose, int index) {
         var bone = BoneAt(pose, index, hkaPose.PropagateOrNot.DontPropagate);
-        return bone == null ? null : ToMatrix(V(bone->Translation), Q(bone->Rotation), V(bone->Scale));
+        return bone == null ? null : ToMatrix(ToVector(bone->Translation), TurnOf(*bone), ToVector(bone->Scale));
+    }
+
+    /// <summary>The head's bone the mouth hangs on: the face's own, where it has a skeleton of its own. Customize+ takes a changed neck or chest on to
+    /// the body's head, but not over to the face: gone by the body's, a cigarette was up above the lips with it.</summary>
+    /// <param name="head">The body's, and the one found.</param>
+    private static unsafe hkaPose* RpHeadPose(nint who, hkaPose* pose, ref int head, out bool own) {
+        var face = FacePose(who);
+        own = face != null && FaceBone(face, "j_kao") is >= 0 and var its && its < face->ModelPose.Length;
+        if(own) head = FaceBone(face, "j_kao");
+        return own ? face : pose;
     }
 
     /// <summary>(As the props go by it) a head as it is then: whatever moves it after - a knock on it, Customize+ - is measured from here.</summary>
     private unsafe void RpHeadIs(nint who, hkaPose* pose, int head) {
-        if(rpHeadPosed.Count > 128) rpHeadPosed.Clear();
-        if(BoneMatrix(pose, head) is { } posed) rpHeadPosed[who] = (renderFrame, head, (nint)pose->Skeleton, posed);
+        ByAddress.MakeRoom(rpHeadPosed, 128, who);
+        pose = RpHeadPose(who, pose, ref head, out var own);
+        if(BoneMatrix(pose, head) is { } posed) rpHeadPosed[who] = (renderFrame, own, head, Skeletons.Of(pose), posed);
     }
 
     /// <summary>(After everyone else, Customize+ and all) ...and as they're drawn.</summary>
-    private unsafe void RecordRpHeads() {
+    internal unsafe void RecordRpHeads() {
         foreach(var (who, had) in rpHeadPosed) {
-            if(had.Frame != renderFrame || !ObjectAlive(who)) continue;
-            var pose = Pose(who, out _);
-            if(pose == null || pose->ModelInSync == 0 || (nint)pose->Skeleton != had.Skeleton) continue;
+            if(had.Frame != renderFrame || !Presence.Has(who)) continue;
+            var pose = had.Face ? FacePose(who) : Pose(who, out _);
+            if(pose == null || pose->ModelInSync == 0 || Skeletons.Of(pose) != had.Rig) continue;
             if(BoneMatrix(pose, had.Bone) is { } drawn && RpShiftOf(had.Posed, drawn) is { } shift) rpHeadDrawn[who] = (renderFrame, shift);
         }
     }
 
     /// <summary>What's done to a bone after us, in its own space: the same wherever it is and however it's turned.</summary>
-    private static Matrix4x4? RpShiftOf(Matrix4x4 posed, Matrix4x4 drawn) =>
+    internal static Matrix4x4? RpShiftOf(Matrix4x4 posed, Matrix4x4 drawn) =>
         Matrix4x4.Invert(posed, out var undo) && drawn * undo is var shift && float.IsFinite(shift.M11) && float.IsFinite(shift.M41) ? shift : null;
 
     /// <summary>The change from the head as it's posed now to how it'll be drawn (model space). Null: not known.</summary>
     private unsafe Matrix4x4? RpHeadShiftNow(nint who, hkaPose* pose, int head) {
         if(!rpHeadDrawn.TryGetValue(who, out var known) || renderFrame - known.Frame > 5) return null;
+        pose = RpHeadPose(who, pose, ref head, out _);
         return BoneMatrix(pose, head) is { } now && Matrix4x4.Invert(now, out var undo) && undo * known.Shift * now is var shift && float.IsFinite(shift.M11) && float.IsFinite(shift.M41) ? shift : null;
+    }
+
+    /// <summary>(After the frame's bones are all done, Customize+ and all) each hand holding one as it's drawn: how far from where
+    /// it was posed, how big, how long its fingers - for the next frame.</summary>
+    internal unsafe void RecordRpHands() {
+        Span<Vector3> joints = stackalloc Vector3[RpHandForm.Bones.Length];
+        foreach(var (key, arm) in rpArms) {
+            if(arm.HandFrame != renderFrame || !Presence.Has(key.Who)) continue;
+            var pose = Pose(key.Who, out _);
+            if(pose == null || pose->ModelInSync == 0) continue;
+            var body = HandBody(key.Who);
+            if(!handPoser.GripFrame(body, pose, key.Side, false, out var wrist, out var x, out var y, out var z, out var palm) || !handPoser.PalmNormal(body, pose, key.Side, out var facing, out var fingers, out _)) continue;
+            var bones = Skeletons.Of(pose).HandFormBones(key.Side);
+            for(var i = 0; i < bones.Length; i++) {
+                if(bones[i] < 0 || !Read(pose, bones[i], out var at, out _)) { joints[i] = new(float.NaN); continue; }
+                var off = at - wrist;
+                joints[i] = new Vector3(Vector3.Dot(off, x), Vector3.Dot(off, y), Vector3.Dot(off, z)) / palm;
+            }
+            RpDrawn(arm, wrist, RpFrame(fingers, facing), palm, joints, RpFormOf(body, pose, key.Side));
+        }
+    }
+
+    /// <summary>This hand's own form, from its skeleton at rest.</summary>
+    internal unsafe RpHandForm? RpFormOf(Body body, PoseView pose, int side) {
+        if(pose.None || pose.Skeleton == null) return null;
+        var rig = Skeletons.Of(pose);
+        if(rig.HandForms[side] is { } had) return had;
+        // (which way out of the palm is, is learned from it posed)
+        if(!handPoser.GripFrame(body, pose, side, false, out _, out _, out _, out _, out _) || !handPoser.GripFrame(body, pose, side, true, out var wrist, out var x, out var y, out var z, out var palm)) return null;
+        Span<Vector3> joints = stackalloc Vector3[RpHandForm.Bones.Length];
+        var bones = rig.HandFormBones(side);
+        for(var i = 0; i < bones.Length; i++) {
+            var off = bones[i] < 0 ? new(float.NaN) : RestTransform(pose, bones[i]).At - wrist;
+            joints[i] = new Vector3(Vector3.Dot(off, x), Vector3.Dot(off, y), Vector3.Dot(off, z)) / palm;
+        }
+        var form = new RpHandForm();
+        return form.Takes(joints) ? rig.HandForms[side] = form : null;
+    }
+
+    private static readonly RpHandForm formNow = new();   // (the one looked at just now: the bone update's alone)
+
+    internal static void RpDrawn(RpArm arm, Vector3 wrist, Quaternion turn, float palm, ReadOnlySpan<Vector3> joints, RpHandForm? rest) {
+        var back = Quaternion.Inverse(arm.HandTurn);
+        var off = Vector3.Transform(wrist - arm.HandAt, back);
+        var by = Quaternion.Normalize(back * turn);
+        if(!float.IsFinite(off.LengthSquared() + by.LengthSquared() + palm) || off.Length() > .25f || palm is < .02f or > .3f) return;
+        var first = arm.DrawnPalm <= 0;
+        arm.DrawnOff = first ? off : Vector3.Lerp(arm.DrawnOff, off, .4f);
+        arm.DrawnBy = first ? by : Quaternion.Normalize(Quaternion.Slerp(arm.DrawnBy, by, .4f));
+        if(first || MathF.Abs(palm - arm.DrawnPalm) > .004f * palm) arm.DrawnPalm = palm;
+        // (its fingers: worked out again only if they've changed)
+        var form = formNow;
+        if(!form.Takes(joints)) return;
+        if(rest != null) form.ThumbWay = rest.ThumbWay;
+        if(arm.DrawnForm is not { } had || !had.Like(form)) arm.DrawnForm = form.Copy();
     }
 }
